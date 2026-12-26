@@ -277,6 +277,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SessionManager
   networkManager: {fileID: 1585907111}
   playerPrefab: {fileID: 1616471208814355239, guid: 5b2e33e53a900444583318a18e9fd207, type: 3}
+  steamLobbyManager: {fileID: 806402389}
 --- !u!1 &806402386
 GameObject:
   m_ObjectHideFlags: 0
