@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -9,10 +10,8 @@ public class ThirdPersonCamera : MonoBehaviour
 
     [Header("Camera Settings")]
     [SerializeField] private float sensitivity = 0.15f;
+    [SerializeField] private float gamepadSensitivity = 180f;
     [SerializeField] private float distance = 4f;
-    [SerializeField] private float minDistance = 2f;
-    [SerializeField] private float maxDistance = 7f;
-    [SerializeField] private float zoomSpeed = 0.5f;
 
     [Header("Vertical Rotation")]
     [SerializeField] private float minPitch = -30f;
@@ -22,63 +21,74 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float collisionRadius = 0.2f;
     [SerializeField] private LayerMask collisionMask;
 
+    private PlayerInput playerInput;
+    private InputAction lookAction;
+
     private float yaw;
     private float pitch = 15f;
 
     private void Start()
     {
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
-
-        if (target != null)
-            yaw = target.eulerAngles.y;
-    }
-
-    private void LateUpdate()
-    {
         if (target == null)
-            return;
-
-        Mouse mouse = Mouse.current;
-        Keyboard keyboard = Keyboard.current;
-
-        if (mouse == null)
-            return;
-
-        // Release cursor with Escape
-        if (keyboard != null &&
-            keyboard.escapeKey.wasPressedThisFrame)
         {
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
+            Debug.LogError("Camera target is missing.", this);
+            enabled = false;
+            return;
         }
 
-        // Lock cursor again with left click
-        if (mouse.leftButton.wasPressedThisFrame)
+        playerInput = target.GetComponent<PlayerInput>();
+
+        if (playerInput == null)
+        {
+            Debug.LogError("Target has no Player Input.", this);
+            enabled = false;
+            return;
+        }
+
+        lookAction = playerInput.actions.FindAction(
+            "Gameplay/Look", true);
+
+        yaw = target.eulerAngles.y;
+
+        UpdateCursorState();
+    }
+
+    private void UpdateCursorState()
+    {
+        if (playerInput.currentControlScheme == "KeyboardMouse")
         {
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
         }
+    }
 
-        if (Cursor.lockState == CursorLockMode.Locked)
+    private void LateUpdate()
+    {
+        if (target == null || playerInput == null ||
+            !playerInput.inputIsActive || lookAction == null)
+            return;
+
+        Vector2 lookInput = lookAction.ReadValue<Vector2>();
+
+        bool usingGamepad =
+            playerInput.currentControlScheme == "Gamepad";
+
+        float lookMultiplier = usingGamepad
+            ? gamepadSensitivity * Time.deltaTime
+            : sensitivity;
+
+        // Rotate camera
+        if (usingGamepad ||
+            Cursor.lockState == CursorLockMode.Locked)
         {
-            Vector2 mouseDelta = mouse.delta.ReadValue();
-
-            yaw += mouseDelta.x * sensitivity;
-            pitch -= mouseDelta.y * sensitivity;
-
-            pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
-
-            // Mouse wheel zoom
-            float scroll = mouse.scroll.ReadValue().y;
-
-            distance -= scroll / 120f * zoomSpeed;
-            distance = Mathf.Clamp(
-                distance, minDistance, maxDistance
-            );
+            yaw += lookInput.x * lookMultiplier;
+            pitch -= lookInput.y * lookMultiplier;
         }
 
-        Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
+        pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+
+        Quaternion rotation =
+            Quaternion.Euler(pitch, yaw, 0f);
 
         Vector3 pivot =
             target.position + Vector3.up * targetHeight;
@@ -87,7 +97,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
         float actualDistance = distance;
 
-        // Prevent camera clipping through walls
+        // Prevent camera clipping through obstacles
         if (Physics.SphereCast(
             pivot,
             collisionRadius,
@@ -98,8 +108,7 @@ public class ThirdPersonCamera : MonoBehaviour
             QueryTriggerInteraction.Ignore))
         {
             actualDistance = Mathf.Max(
-                0.1f, hit.distance - 0.05f
-            );
+                0.1f, hit.distance - 0.05f);
         }
 
         transform.position =

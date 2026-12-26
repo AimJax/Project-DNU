@@ -1,7 +1,9 @@
+
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 [RequireComponent(typeof(CharacterController))]
+[RequireComponent(typeof(PlayerInput))]
 public class PlayerMovement : MonoBehaviour
 {
     [Header("References")]
@@ -18,35 +20,60 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float gravity = -20f;
 
     private CharacterController controller;
+    private PlayerInput playerInput;
+
+    private InputAction moveAction;
+    private InputAction jumpAction;
+    private InputAction sprintAction;
+    private InputAction toggleWalkAction;
+
     private float verticalVelocity;
     private bool walking;
 
     private void Awake()
     {
         controller = GetComponent<CharacterController>();
+        playerInput = GetComponent<PlayerInput>();
+    }
+
+    private void Start()
+    {
+        moveAction = playerInput.actions.FindAction(
+            "Gameplay/Move", true);
+
+        jumpAction = playerInput.actions.FindAction(
+            "Gameplay/Jump", true);
+
+        sprintAction = playerInput.actions.FindAction(
+            "Gameplay/Sprint", true);
+
+        toggleWalkAction = playerInput.actions.FindAction(
+            "Gameplay/ToggleWalk", true);
+
+        if (cameraTransform == null && playerInput.camera != null)
+        {
+            cameraTransform = playerInput.camera.transform;
+        }
     }
 
     private void Update()
     {
-        Keyboard keyboard = Keyboard.current;
-
-        if (keyboard == null || cameraTransform == null)
+        if (cameraTransform == null ||
+            !playerInput.inputIsActive ||
+            moveAction == null)
             return;
 
-        // Read movement input
-        float horizontal = 0f;
-        float vertical = 0f;
+        Vector2 input = moveAction.ReadValue<Vector2>();
 
-        if (keyboard.wKey.isPressed) vertical += 1f;
-        if (keyboard.sKey.isPressed) vertical -= 1f;
-        if (keyboard.dKey.isPressed) horizontal += 1f;
-        if (keyboard.aKey.isPressed) horizontal -= 1f;
+        input = Vector2.ClampMagnitude(input, 1f);
 
         // Toggle walking
-        if (keyboard.capsLockKey.wasPressedThisFrame)
+        if (toggleWalkAction.WasPressedThisFrame())
+        {
             walking = !walking;
+        }
 
-        // Calculate camera-relative movement
+        // Camera-relative movement
         Vector3 forward = cameraTransform.forward;
         Vector3 right = cameraTransform.right;
 
@@ -57,13 +84,15 @@ public class PlayerMovement : MonoBehaviour
         right.Normalize();
 
         Vector3 direction =
-            (forward * vertical + right * horizontal).normalized;
+            forward * input.y + right * input.x;
 
         // Select movement speed
         float speed = walking ? walkSpeed : runSpeed;
 
-        if (keyboard.leftShiftKey.isPressed)
+        if (sprintAction.IsPressed())
+        {
             speed = sprintSpeed;
+        }
 
         // Rotate towards movement direction
         if (direction.sqrMagnitude > 0.01f)
@@ -74,7 +103,8 @@ public class PlayerMovement : MonoBehaviour
             transform.rotation = Quaternion.Slerp(
                 transform.rotation,
                 targetRotation,
-                1f - Mathf.Exp(-rotationSpeed * Time.deltaTime)
+                1f - Mathf.Exp(
+                    -rotationSpeed * Time.deltaTime)
             );
         }
 
@@ -82,9 +112,11 @@ public class PlayerMovement : MonoBehaviour
         if (controller.isGrounded)
         {
             if (verticalVelocity < 0f)
+            {
                 verticalVelocity = -2f;
+            }
 
-            if (keyboard.spaceKey.wasPressedThisFrame)
+            if (jumpAction.WasPressedThisFrame())
             {
                 verticalVelocity =
                     Mathf.Sqrt(jumpHeight * -2f * gravity);
@@ -101,6 +133,7 @@ public class PlayerMovement : MonoBehaviour
         CollisionFlags collisions =
             controller.Move(velocity * Time.deltaTime);
 
+        // Prevent upward movement through ceilings
         if ((collisions & CollisionFlags.Above) != 0
             && verticalVelocity > 0f)
         {
