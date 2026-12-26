@@ -1,7 +1,9 @@
 
 using UnityEngine;
 using Steamworks;
+using Unity.Scripting.LifecycleManagement;
 
+[NoAutoStaticsCleanup]
 public class SteamBootstrap : MonoBehaviour
 {
     public static bool Initialized { get; private set; }
