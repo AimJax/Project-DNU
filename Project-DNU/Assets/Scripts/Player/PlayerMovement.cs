@@ -29,6 +29,7 @@ public class PlayerMovement : MonoBehaviour
 
     private float verticalVelocity;
     private bool walking;
+    private bool gamepadSprinting;
 
     private void Awake()
     {
@@ -56,21 +57,67 @@ public class PlayerMovement : MonoBehaviour
         }
     }
 
+    private void OnDisable()
+    {
+        gamepadSprinting = false;
+    }
+
     private void Update()
     {
         if (cameraTransform == null ||
             !playerInput.inputIsActive ||
             moveAction == null)
+        {
+            gamepadSprinting = false;
             return;
+        }
 
         Vector2 input = moveAction.ReadValue<Vector2>();
-
         input = Vector2.ClampMagnitude(input, 1f);
 
+        bool usingGamepad =
+            playerInput.currentControlScheme == "Gamepad";
+
         // Toggle walking
-        if (toggleWalkAction.WasPressedThisFrame())
+        bool walkToggled =
+            toggleWalkAction.WasPressedThisFrame();
+
+        if (walkToggled)
         {
             walking = !walking;
+            gamepadSprinting = false;
+        }
+
+        // Device-specific sprint behavior
+        bool sprinting;
+
+        if (usingGamepad)
+        {
+            if (sprintAction.WasPressedThisFrame() &&
+                !walkToggled &&
+                input.sqrMagnitude > 0.01f)
+            {
+                gamepadSprinting = !gamepadSprinting;
+
+                if (gamepadSprinting)
+                {
+                    walking = false;
+                }
+            }
+
+            // Cancel sprint when movement stops
+            if (input.sqrMagnitude <= 0.01f)
+            {
+                gamepadSprinting = false;
+            }
+
+            sprinting = gamepadSprinting;
+        }
+        else
+        {
+            // Keyboard sprint remains hold-to-sprint
+            gamepadSprinting = false;
+            sprinting = sprintAction.IsPressed();
         }
 
         // Camera-relative movement
@@ -89,7 +136,7 @@ public class PlayerMovement : MonoBehaviour
         // Select movement speed
         float speed = walking ? walkSpeed : runSpeed;
 
-        if (sprintAction.IsPressed())
+        if (sprinting)
         {
             speed = sprintSpeed;
         }
