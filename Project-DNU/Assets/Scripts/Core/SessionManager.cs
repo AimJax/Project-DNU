@@ -13,6 +13,7 @@ public class SessionManager : MonoBehaviour
     private const int MaxOnlinePlayers = 2;
 
     private bool sessionStarted;
+    private string sessionMessage = "";
 
     private void Awake()
     {
@@ -56,17 +57,25 @@ public class SessionManager : MonoBehaviour
         }
     }
 
+    private GameObject CreateOfflinePlayer(Vector3 position)
+    {
+        GameObject player = Instantiate(
+            playerPrefab,
+            position,
+            Quaternion.identity);
+
+        player.GetComponent<NetworkTransform>().enabled = false;
+
+        return player;
+    }
+
     public void StartSingleplayer()
     {
         if (sessionStarted || networkManager.IsListening)
             return;
 
-        GameObject player = Instantiate(
-            playerPrefab,
-            new Vector3(0f, 1f, 0f),
-            Quaternion.identity);
-
-        player.GetComponent<NetworkTransform>().enabled = false;
+        GameObject player = CreateOfflinePlayer(
+            new Vector3(0f, 1f, 0f));
 
         player.GetComponent<PlayerOwnership>()
             .InitializeOfflinePlayer();
@@ -74,6 +83,63 @@ public class SessionManager : MonoBehaviour
         sessionStarted = true;
 
         Debug.Log("Singleplayer session started.");
+    }
+
+    public void StartCouchCoop()
+    {
+        if (sessionStarted || networkManager.IsListening)
+            return;
+
+        Keyboard keyboard = Keyboard.current;
+        Mouse mouse = Mouse.current;
+        Gamepad gamepad = Gamepad.current;
+
+        // Validate required devices before spawning.
+        if (keyboard == null || mouse == null)
+        {
+            sessionMessage =
+                "Keyboard and mouse are required.";
+            return;
+        }
+
+        if (gamepad == null)
+        {
+            sessionMessage =
+                "Connect a controller to start couch co-op.";
+            return;
+        }
+
+        // Player 1: keyboard and mouse.
+        GameObject playerOne = CreateOfflinePlayer(
+            new Vector3(0f, 1f, 0f));
+
+        playerOne.name = "Local Player 1";
+
+        playerOne.GetComponent<PlayerOwnership>()
+            .InitializeCouchPlayer(
+                "KeyboardMouse",
+                new Rect(0f, 0f, 0.5f, 1f),
+                true,
+                keyboard,
+                mouse);
+
+        // Player 2: gamepad.
+        GameObject playerTwo = CreateOfflinePlayer(
+            new Vector3(3f, 1f, 0f));
+
+        playerTwo.name = "Local Player 2";
+
+        playerTwo.GetComponent<PlayerOwnership>()
+            .InitializeCouchPlayer(
+                "Gamepad",
+                new Rect(0.5f, 0f, 0.5f, 1f),
+                false,
+                gamepad);
+
+        sessionStarted = true;
+        sessionMessage = "";
+
+        Debug.Log("Couch co-op session started.");
     }
 
     public void StartOnlineHost()
@@ -104,7 +170,7 @@ public class SessionManager : MonoBehaviour
             return;
 
         GUILayout.BeginArea(
-            new Rect(20, 20, 280, 260),
+            new Rect(20, 20, 280, 300),
             GUI.skin.box);
 
         GUILayout.Label("DNU - Session Testing");
@@ -129,13 +195,17 @@ public class SessionManager : MonoBehaviour
             StartOnlineClient();
         }
 
-        GUI.enabled = false;
+        if (GUILayout.Button(
+            "Couch Co-op", GUILayout.Height(40)))
+        {
+            StartCouchCoop();
+        }
 
-        GUILayout.Button(
-            "Couch Co-op (Pending)",
-            GUILayout.Height(40));
-
-        GUI.enabled = true;
+        if (!string.IsNullOrEmpty(sessionMessage))
+        {
+            GUILayout.Space(10);
+            GUILayout.Label(sessionMessage);
+        }
 
         GUILayout.EndArea();
     }

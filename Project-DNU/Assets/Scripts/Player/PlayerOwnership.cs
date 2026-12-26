@@ -27,7 +27,6 @@ public class PlayerOwnership : NetworkBehaviour
         audioListener =
             GetComponentInChildren<AudioListener>(true);
 
-        // Wait until the session assigns local ownership.
         SetLocalControl(false);
     }
 
@@ -45,6 +44,25 @@ public class PlayerOwnership : NetworkBehaviour
         bool enableAudioListener = true)
     {
         SetLocalControl(true, enableAudioListener);
+    }
+
+    public void InitializeCouchPlayer(
+        string controlScheme,
+        Rect viewport,
+        bool enableAudioListener,
+        params InputDevice[] devices)
+    {
+        // Prevent automatic switching between devices.
+        playerInput.neverAutoSwitchControlSchemes = true;
+
+        SetLocalControl(true, enableAudioListener);
+
+        // Assign only the intended devices to this player.
+        playerInput.SwitchCurrentControlScheme(
+            controlScheme, devices);
+
+        // Assign this player's portion of the screen.
+        playerCamera.rect = viewport;
     }
 
     private void SetLocalControl(
