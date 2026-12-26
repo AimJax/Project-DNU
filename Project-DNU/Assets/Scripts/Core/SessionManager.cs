@@ -4,6 +4,7 @@ using Unity.Netcode;
 using UnityEngine.InputSystem;
 using Unity.Netcode.Components;
 using Netcode.Transports;
+using Steamworks;
 
 public class SessionManager : MonoBehaviour
 {
@@ -13,20 +14,47 @@ public class SessionManager : MonoBehaviour
     [SerializeField] private SteamLobbyManager steamLobbyManager;
 
     private const int MaxOnlinePlayers = 2;
+    private const float ConnectionTimeout = 30f;
 
     private bool sessionStarted;
     private bool sessionStarting;
+    private bool joiningOnline;
+    private bool connectingClient;
+
+    private float connectionDeadline;
     private string sessionMessage = "";
+    private string lobbyIDInput = "";
 
     private void Awake()
     {
         networkManager.ConnectionApprovalCallback +=
             ApproveConnection;
 
+        networkManager.OnClientConnectedCallback +=
+            OnClientConnected;
+
+        networkManager.OnClientDisconnectCallback +=
+            OnClientDisconnected;
+
         if (steamLobbyManager != null)
         {
             steamLobbyManager.LobbyCreationCompleted +=
                 OnLobbyCreationCompleted;
+
+            steamLobbyManager.LobbyInvitationReceived +=
+                OnLobbyInvitationReceived;
+
+            steamLobbyManager.LobbyJoinCompleted +=
+                OnLobbyJoinCompleted;
+        }
+    }
+
+    private void Update()
+    {
+        if (connectingClient &&
+            Time.realtimeSinceStartup >= connectionDeadline)
+        {
+            FailClientConnection("Connection timed out.");
         }
     }
 
@@ -36,12 +64,24 @@ public class SessionManager : MonoBehaviour
         {
             networkManager.ConnectionApprovalCallback -=
                 ApproveConnection;
+
+            networkManager.OnClientConnectedCallback -=
+                OnClientConnected;
+
+            networkManager.OnClientDisconnectCallback -=
+                OnClientDisconnected;
         }
 
         if (steamLobbyManager != null)
         {
             steamLobbyManager.LobbyCreationCompleted -=
                 OnLobbyCreationCompleted;
+
+            steamLobbyManager.LobbyInvitationReceived -=
+                OnLobbyInvitationReceived;
+
+            steamLobbyManager.LobbyJoinCompleted -=
+                OnLobbyJoinCompleted;
         }
     }
 
@@ -49,7 +89,8 @@ public class SessionManager : MonoBehaviour
     {
         return !sessionStarted &&
                !sessionStarting &&
-               !networkManager.IsListening;
+               !networkManager.IsListening &&
+               !networkManager.ShutdownInProgress;
     }
 
     private void ApproveConnection(
@@ -164,6 +205,12 @@ public class SessionManager : MonoBehaviour
         Debug.Log("Couch co-op session started.");
     }
 
+    private SteamNetworkingSocketsTransport GetSteamTransport()
+    {
+        return networkManager.GetComponent<
+            SteamNetworkingSocketsTransport>();
+    }
+
     public void StartOnlineHost()
     {
         if (!CanStartSession())
@@ -186,13 +233,11 @@ public class SessionManager : MonoBehaviour
         }
 
         SteamNetworkingSocketsTransport steamTransport =
-            networkManager.GetComponent<
-                SteamNetworkingSocketsTransport>();
+            GetSteamTransport();
 
         if (steamTransport == null)
         {
-            sessionMessage =
-                "Steam transport is missing.";
+            sessionMessage = "Steam transport is missing.";
 
             Debug.LogError("[DNU Session] " + sessionMessage);
             return;
@@ -200,6 +245,8 @@ public class SessionManager : MonoBehaviour
 
         networkManager.NetworkConfig.NetworkTransport =
             steamTransport;
+
+        steamTransport.ConnectToSteamID = 0;
 
         sessionStarting = true;
         sessionMessage = "Creating Steam lobby...";
@@ -213,7 +260,7 @@ public class SessionManager : MonoBehaviour
 
     private void OnLobbyCreationCompleted(bool success)
     {
-        if (!sessionStarting)
+        if (!sessionStarting || joiningOnline)
             return;
 
         if (!success)
@@ -269,8 +316,174 @@ public class SessionManager : MonoBehaviour
         if (!CanStartSession())
             return;
 
-        sessionMessage =
-            "Steam invitation joining is not implemented yet.";
+        if (string.IsNullOrWhiteSpace(lobbyIDInput))
+        {
+            sessionMessage =
+                "Accept a Steam invitation or enter a lobby ID.";
+            return;
+        }
+
+        if (!ulong.TryParse(
+            lobbyIDInput.Trim(), out ulong lobbyID))
+        {
+            sessionMessage = "Invalid Steam lobby ID.";
+            return;
+        }
+
+        JoinOnlineLobby(new CSteamID(lobbyID));
+    }
+
+    private void OnLobbyInvitationReceived(CSteamID lobbyID)
+    {
+        if (!CanStartSession())
+        {
+            Debug.LogWarning(
+                "[DNU Session] Invitation ignored: " +
+                "a session is already active.");
+            return;
+        }
+
+        JoinOnlineLobby(lobbyID);
+    }
+
+    private void JoinOnlineLobby(CSteamID lobbyID)
+    {
+        if (!CanStartSession())
+            return;
+
+        if (!SteamBootstrap.Initialized ||
+            steamLobbyManager == null ||
+            GetSteamTransport() == null)
+        {
+            sessionMessage =
+                "Steam networking is unavailable.";
+            return;
+        }
+
+        sessionStarting = true;
+        joiningOnline = true;
+        sessionMessage = "Joining Steam lobby...";
+
+        if (!steamLobbyManager.JoinLobby(lobbyID))
+        {
+            FailClientConnection(
+                "Unable to join Steam lobby.");
+        }
+    }
+
+    private void OnLobbyJoinCompleted(
+        bool success,
+        ulong hostSteamID)
+    {
+        if (!sessionStarting || !joiningOnline)
+            return;
+
+        if (!success || hostSteamID == 0)
+        {
+            FailClientConnection("Steam lobby join failed.");
+            return;
+        }
+
+        SteamNetworkingSocketsTransport steamTransport =
+            GetSteamTransport();
+
+        if (steamTransport == null)
+        {
+            FailClientConnection("Steam transport is missing.");
+            return;
+        }
+
+        steamTransport.ConnectToSteamID = hostSteamID;
+
+        networkManager.NetworkConfig.NetworkTransport =
+            steamTransport;
+
+        sessionMessage = "Connecting to Steam host...";
+
+        connectingClient = true;
+
+        connectionDeadline =
+            Time.realtimeSinceStartup + ConnectionTimeout;
+
+        Debug.Log(
+            "[DNU Session] Connecting to host: " +
+            hostSteamID);
+
+        if (!networkManager.StartClient())
+        {
+            FailClientConnection(
+                "Unable to start network client.");
+        }
+    }
+
+    private void OnClientConnected(ulong clientID)
+    {
+        Debug.Log(
+            "[DNU Session] Network client connected: " +
+            clientID);
+
+        if (!joiningOnline ||
+            clientID != networkManager.LocalClientId)
+        {
+            return;
+        }
+
+        connectingClient = false;
+        joiningOnline = false;
+        sessionStarting = false;
+        sessionStarted = true;
+        sessionMessage = "";
+
+        Debug.Log(
+            "[DNU Session] Steam online client connected.");
+    }
+
+    private void OnClientDisconnected(ulong clientID)
+    {
+        Debug.Log(
+            "[DNU Session] Network client disconnected: " +
+            clientID);
+
+        if (networkManager.IsHost)
+            return;
+
+        if (joiningOnline ||
+            (sessionStarted &&
+             clientID == networkManager.LocalClientId))
+        {
+            string reason = networkManager.DisconnectReason;
+
+            FailClientConnection(
+                string.IsNullOrEmpty(reason)
+                    ? "Disconnected from Steam host."
+                    : reason);
+        }
+    }
+
+    private void FailClientConnection(string message)
+    {
+        connectingClient = false;
+        joiningOnline = false;
+        sessionStarting = false;
+        sessionStarted = false;
+
+        sessionMessage = message;
+
+        if (networkManager.IsListening &&
+            !networkManager.ShutdownInProgress)
+        {
+            networkManager.Shutdown();
+        }
+
+        if (steamLobbyManager != null)
+        {
+            steamLobbyManager.LeaveLobby();
+        }
+
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+
+        Debug.LogWarning("[DNU Session] " + message);
     }
 
     private void OnGUI()
@@ -279,7 +492,7 @@ public class SessionManager : MonoBehaviour
             return;
 
         GUILayout.BeginArea(
-            new Rect(20, 20, 320, 340),
+            new Rect(20, 20, 320, 420),
             GUI.skin.box);
 
         GUILayout.Label("DNU - Session Testing");
@@ -299,6 +512,12 @@ public class SessionManager : MonoBehaviour
         {
             StartOnlineHost();
         }
+
+        GUILayout.Space(5);
+        GUILayout.Label("Steam Lobby ID (optional)");
+
+        lobbyIDInput = GUILayout.TextField(
+            lobbyIDInput, 20);
 
         if (GUILayout.Button(
             "Join Online Co-op", GUILayout.Height(40)))
