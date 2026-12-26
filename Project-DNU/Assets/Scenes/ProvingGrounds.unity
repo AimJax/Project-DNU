@@ -287,6 +287,7 @@ GameObject:
   m_Component:
   - component: {fileID: 806402388}
   - component: {fileID: 806402387}
+  - component: {fileID: 806402389}
   m_Layer: 0
   m_Name: SteamManager
   m_TagString: Untagged
@@ -321,6 +322,18 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &806402389
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 806402386}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 736a1222e7db26d448f7fe0df858bbd0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::SteamLobbyManager
 --- !u!1 &867028546
 GameObject:
   m_ObjectHideFlags: 0
