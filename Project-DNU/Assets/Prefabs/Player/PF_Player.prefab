@@ -151,10 +151,17 @@ MonoBehaviour:
     m_Bits: 4294967295
   jumpHeight: 1.2
   gravity: -20
-  fallGracePeriod: 0.25
-  minimumFallDistance: 0.6
+  groundStickVelocity: 2
+  groundSnapDistance: 0.4
+  groundSnapSpeed: 12
+  groundMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  fallGracePeriod: 0.35
   hardLandingThreshold: 10
   hardLandingRecoveryDuration: 1.05
+  shortLandingMinimumDrop: 0.5
+  fallAnimationMinimumDrop: 1.5
 --- !u!114 &3972533443096780335
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -53,6 +53,9 @@ public class PlayerAnimation : NetworkBehaviour
     private static readonly int IsCrouchingHash =
         Animator.StringToHash("IsCrouching");
 
+    private static readonly int ShortLandingHash =
+        Animator.StringToHash("ShortLanding");
+
     private PlayerMovement movement;
     private CharacterController remoteController;
 
@@ -65,8 +68,15 @@ public class PlayerAnimation : NetworkBehaviour
 
     private uint lastJumpSequence;
     private uint lastLandingSequence;
+    private uint lastShortLandingSequence;
 
     private bool hardLanding;
+
+    private NetworkVariable<uint> networkShortLandingSequence =
+        new NetworkVariable<uint>(
+            0,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Owner);
 
     private NetworkVariable<bool> networkGrounded =
         new NetworkVariable<bool>(
@@ -149,6 +159,10 @@ public class PlayerAnimation : NetworkBehaviour
 
         lastLandingSequence = movement.LandingSequence;
 
+        lastShortLandingSequence = IsOwner
+            ? movement.ShortLandingSequence
+            : networkShortLandingSequence.Value;
+
         remoteCrouchAmount = networkCrouchAmount.Value;
         remotePostureVelocity = 0f;
 
@@ -188,62 +202,16 @@ public class PlayerAnimation : NetworkBehaviour
                 ? movement.IsGrounded
                 : networkGrounded.Value;
 
-        bool transitioning =
-            posture ==
-                PlayerMovement.PostureState.EnteringCrouch ||
-            posture ==
-                PlayerMovement.PostureState.ExitingCrouch;
-
         bool crouchRequested =
             posture ==
                 PlayerMovement.PostureState.EnteringCrouch ||
             posture ==
                 PlayerMovement.PostureState.Crouched;
 
-        bool fullyCrouched =
-            posture ==
-                PlayerMovement.PostureState.Crouched;
-
-        float standingAnimationSpeed = 0f;
-        float crouchAnimationSpeed = 0f;
-
-        if (!transitioning)
-        {
-            if (fullyCrouched && grounded)
-            {
-                crouchAnimationSpeed =
-                    CalculateCrouchAnimationSpeed(
-                        horizontalSpeed);
-            }
-            else
-            {
-                standingAnimationSpeed =
-                    CalculateAnimationSpeed(
-                        horizontalSpeed);
-            }
-        }
-
-        // Standing and crouching now use independent
-        // animation parameters.
-        if (transitioning)
-        {
-            animator.SetFloat(SpeedHash, 0f);
-            animator.SetFloat(CrouchSpeedHash, 0f);
-        }
-        else
-        {
-            animator.SetFloat(
-                SpeedHash,
-                standingAnimationSpeed,
-                dampingTime,
-                Time.deltaTime);
-
-            animator.SetFloat(
-                CrouchSpeedHash,
-                crouchAnimationSpeed,
-                crouchDampingTime,
-                Time.deltaTime);
-        }
+        UpdateLocomotionParameters(
+            posture,
+            horizontalSpeed,
+            grounded);
 
         animator.SetBool(
             IsCrouchingHash,
@@ -268,6 +236,91 @@ public class PlayerAnimation : NetworkBehaviour
         {
             UpdateRemoteAirborneAnimation();
             UpdateRemoteCrouchCollider();
+        }
+    }
+
+    private void UpdateLocomotionParameters(
+        PlayerMovement.PostureState posture,
+        float horizontalSpeed,
+        bool grounded)
+    {
+        float deltaTime = Time.deltaTime;
+
+        switch (posture)
+        {
+            case PlayerMovement.PostureState.EnteringCrouch:
+
+                // Preserve the outgoing standing locomotion
+                // blend parameter throughout crouch entry.
+                //
+                // Do not reset Speed to zero here.
+                // Resetting it would immediately switch the
+                // outgoing blend tree to its idle pose,
+                // causing the arms and hands to snap.
+
+                // Prepare the incoming crouch locomotion
+                // blend tree for a stationary entry.
+                animator.SetFloat(CrouchSpeedHash, 0f);
+
+                break;
+
+            case PlayerMovement.PostureState.ExitingCrouch:
+
+                // Preserve the outgoing crouch locomotion
+                // blend parameter throughout crouch exit.
+                //
+                // Prepare standing locomotion for a
+                // stationary recovery.
+                animator.SetFloat(SpeedHash, 0f);
+
+                break;
+
+            case PlayerMovement.PostureState.Crouched:
+
+                float crouchAnimationSpeed = grounded
+                    ? CalculateCrouchAnimationSpeed(
+                        horizontalSpeed)
+                    : 0f;
+
+                float airborneStandingSpeed = grounded
+                    ? 0f
+                    : CalculateAnimationSpeed(
+                        horizontalSpeed);
+
+                animator.SetFloat(
+                    SpeedHash,
+                    airborneStandingSpeed,
+                    dampingTime,
+                    deltaTime);
+
+                animator.SetFloat(
+                    CrouchSpeedHash,
+                    crouchAnimationSpeed,
+                    crouchDampingTime,
+                    deltaTime);
+
+                break;
+
+            case PlayerMovement.PostureState.Standing:
+            default:
+
+                float standingAnimationSpeed =
+                    CalculateAnimationSpeed(
+                        horizontalSpeed);
+
+                animator.SetFloat(
+                    SpeedHash,
+                    standingAnimationSpeed,
+                    dampingTime,
+                    deltaTime);
+
+                animator.SetFloat(
+                    CrouchSpeedHash,
+                    0f,
+                    crouchDampingTime,
+                    deltaTime);
+
+                break;
         }
     }
 
@@ -310,8 +363,21 @@ public class PlayerAnimation : NetworkBehaviour
             hardLanding,
             jumped);
 
+        if (movement.ShortLandingSequence !=
+            lastShortLandingSequence)
+        {
+            lastShortLandingSequence =
+                movement.ShortLandingSequence;
+
+            animator.ResetTrigger(ShortLandingHash);
+            animator.SetTrigger(ShortLandingHash);
+        }
+
         if (IsSpawned && IsOwner)
         {
+            networkShortLandingSequence.Value =
+                movement.ShortLandingSequence;
+
             networkGrounded.Value = grounded;
 
             networkVerticalVelocity.Value =
@@ -342,6 +408,16 @@ public class PlayerAnimation : NetworkBehaviour
             networkMovingJump.Value,
             networkHardLanding.Value,
             jumped);
+
+        if (networkShortLandingSequence.Value !=
+            lastShortLandingSequence)
+        {
+            lastShortLandingSequence =
+                networkShortLandingSequence.Value;
+
+            animator.ResetTrigger(ShortLandingHash);
+            animator.SetTrigger(ShortLandingHash);
+        }
     }
 
     private void ApplyAirborneParameters(
@@ -369,6 +445,7 @@ public class PlayerAnimation : NetworkBehaviour
 
         if (jumped)
         {
+            animator.ResetTrigger(ShortLandingHash);
             animator.ResetTrigger(JumpHash);
             animator.SetTrigger(JumpHash);
         }
