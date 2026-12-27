@@ -31,6 +31,15 @@ public class PlayerMovement : MonoBehaviour
     private bool walking;
     private bool gamepadSprinting;
 
+    // Animation telemetry
+    public bool IsGrounded { get; private set; }
+    public float VerticalVelocity => verticalVelocity;
+    public float HorizontalSpeed { get; private set; }
+    public float LandingImpactSpeed { get; private set; }
+    public bool IsMovingJump { get; private set; }
+    public uint JumpSequence { get; private set; }
+    public uint LandingSequence { get; private set; }
+
     private void Awake()
     {
         controller = GetComponent<CharacterController>();
@@ -105,7 +114,6 @@ public class PlayerMovement : MonoBehaviour
                 }
             }
 
-            // Cancel sprint when movement stops
             if (input.sqrMagnitude <= 0.01f)
             {
                 gamepadSprinting = false;
@@ -115,7 +123,6 @@ public class PlayerMovement : MonoBehaviour
         }
         else
         {
-            // Keyboard sprint remains hold-to-sprint
             gamepadSprinting = false;
             sprinting = sprintAction.IsPressed();
         }
@@ -156,7 +163,10 @@ public class PlayerMovement : MonoBehaviour
         }
 
         // Ground detection and jumping
-        if (controller.isGrounded)
+        bool wasGrounded = controller.isGrounded;
+        bool jumpedThisFrame = false;
+
+        if (wasGrounded)
         {
             if (verticalVelocity < 0f)
             {
@@ -167,11 +177,23 @@ public class PlayerMovement : MonoBehaviour
             {
                 verticalVelocity =
                     Mathf.Sqrt(jumpHeight * -2f * gravity);
+
+                jumpedThisFrame = true;
+
+                IsMovingJump =
+                    direction.sqrMagnitude > 0.01f;
+
+                JumpSequence++;
             }
         }
 
         // Apply gravity
         verticalVelocity += gravity * Time.deltaTime;
+
+        float preCollisionVerticalVelocity =
+            verticalVelocity;
+
+        Vector3 previousPosition = transform.position;
 
         // Move the character
         Vector3 velocity = direction * speed;
@@ -186,5 +208,29 @@ public class PlayerMovement : MonoBehaviour
         {
             verticalVelocity = 0f;
         }
+
+        // Update grounded status after movement
+        IsGrounded = controller.isGrounded &&
+                     verticalVelocity <= 0f;
+
+        // Record landing impact
+        if ((!wasGrounded || jumpedThisFrame) &&
+            IsGrounded)
+        {
+            LandingImpactSpeed = Mathf.Max(
+                0f, -preCollisionVerticalVelocity);
+
+            LandingSequence++;
+        }
+
+        // Measure actual horizontal movement
+        Vector3 displacement =
+            transform.position - previousPosition;
+
+        displacement.y = 0f;
+
+        HorizontalSpeed = Time.deltaTime > 0f
+            ? displacement.magnitude / Time.deltaTime
+            : 0f;
     }
 }
