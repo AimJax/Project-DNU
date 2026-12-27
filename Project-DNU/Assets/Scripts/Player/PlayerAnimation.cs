@@ -67,6 +67,11 @@ public class PlayerAnimation : NetworkBehaviour
     private uint lastLandingSequence;
 
     private bool hardLanding;
+    private static readonly int ShortLandingHash = Animator.StringToHash("ShortLanding");
+    private uint lastShortLandingSequence;
+    private NetworkVariable<uint> networkShortLandingSequence =
+        new NetworkVariable<uint>(0, NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Owner);
 
     private NetworkVariable<bool> networkGrounded =
         new NetworkVariable<bool>(
@@ -148,6 +153,7 @@ public class PlayerAnimation : NetworkBehaviour
             : networkJumpSequence.Value;
 
         lastLandingSequence = movement.LandingSequence;
+        lastShortLandingSequence = IsOwner ? movement.ShortLandingSequence : networkShortLandingSequence.Value;
 
         remoteCrouchAmount = networkCrouchAmount.Value;
         remotePostureVelocity = 0f;
@@ -310,8 +316,16 @@ public class PlayerAnimation : NetworkBehaviour
             hardLanding,
             jumped);
 
+        if (movement.ShortLandingSequence != lastShortLandingSequence)
+        {
+            lastShortLandingSequence = movement.ShortLandingSequence;
+            animator.ResetTrigger(ShortLandingHash);
+            animator.SetTrigger(ShortLandingHash);
+        }
+
         if (IsSpawned && IsOwner)
         {
+            networkShortLandingSequence.Value = movement.ShortLandingSequence;
             networkGrounded.Value = grounded;
 
             networkVerticalVelocity.Value =
@@ -342,6 +356,13 @@ public class PlayerAnimation : NetworkBehaviour
             networkMovingJump.Value,
             networkHardLanding.Value,
             jumped);
+
+        if (networkShortLandingSequence.Value != lastShortLandingSequence)
+        {
+            lastShortLandingSequence = networkShortLandingSequence.Value;
+            animator.ResetTrigger(ShortLandingHash);
+            animator.SetTrigger(ShortLandingHash);
+        }
     }
 
     private void ApplyAirborneParameters(
@@ -369,6 +390,7 @@ public class PlayerAnimation : NetworkBehaviour
 
         if (jumped)
         {
+            animator.ResetTrigger(ShortLandingHash);
             animator.ResetTrigger(JumpHash);
             animator.SetTrigger(JumpHash);
         }

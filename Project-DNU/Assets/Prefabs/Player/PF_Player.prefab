@@ -150,8 +150,14 @@ MonoBehaviour:
     m_Bits: 4294967295
   jumpHeight: 1.2
   gravity: -20
-  fallGracePeriod: 0.25
-  minimumFallDistance: 0.6
+  groundStickVelocity: 2
+  groundSnapDistance: 0.4
+  groundSnapSpeed: 12
+  groundMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  fallGracePeriod: 0.35
+  minimumFallDistance: 0.8
   hardLandingThreshold: 10
   hardLandingRecoveryDuration: 1.05
 --- !u!114 &3972533443096780335
@@ -196,7 +202,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 3173646786
+  GlobalObjectIdHash: 1641016319
   InScenePlacedSourceGlobalObjectIdHash: 0
   GhostObject: {fileID: 0}
   HasGhost: 0
