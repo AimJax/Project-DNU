@@ -99,7 +99,7 @@ PlayerSettings:
   androidApplicationEntry: 2
   defaultIsNativeResolution: 1
   macRetinaSupport: 1
-  runInBackground: 1
+  runInBackground: 0
   callOnDisableOnAssetBundleUnload: 1
   muteOtherAudioSources: 0
   Prepare IOS For Recording: 0
@@ -165,7 +165,7 @@ PlayerSettings:
   preloadedAssets:
   - {fileID: 11400000, guid: 83eb1005c4a6dd040a127b6c749ce61d, type: 2}
   - {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
-  - {fileID: 11400000, guid: 436cd4c460842734db8aa981b3bc267d, type: 2}
+  - {fileID: 11400000, guid: c6167bb7b3537dd4c9825ab6e3c7df26, type: 2}
   metroInputSource: 0
   wsaTransparentSwapchain: 0
   xboxOneDisableKinectGpuReservation: 1
