@@ -19,6 +19,13 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float jumpHeight = 1.2f;
     [SerializeField] private float gravity = -20f;
 
+    [Header("Fall Detection")]
+    [SerializeField, Min(0f)]
+    private float fallGracePeriod = 0.15f;
+
+    [SerializeField, Min(0f)]
+    private float minimumFallDistance = 0.25f;
+
     [Header("Hard Landing Recovery")]
     [SerializeField] private float hardLandingThreshold = 10f;
     [SerializeField] private float hardLandingRecoveryDuration = 1.1f;
@@ -37,8 +44,18 @@ public class PlayerMovement : MonoBehaviour
 
     private float hardLandingRecoveryRemaining;
 
-    // Animation telemetry
-    public bool IsGrounded { get; private set; }
+    // Airborne classification.
+    private bool trackingAirborne;
+    private bool confirmedAirborne;
+    private float airborneTime;
+    private float airborneStartHeight;
+
+    // Physical grounding is separate from animation grounding.
+    public bool IsPhysicallyGrounded { get; private set; }
+
+    // Filtered animation telemetry.
+    public bool IsGrounded { get; private set; } = true;
+
     public float VerticalVelocity => verticalVelocity;
     public float HorizontalSpeed { get; private set; }
     public float LandingImpactSpeed { get; private set; }
@@ -72,7 +89,8 @@ public class PlayerMovement : MonoBehaviour
         toggleWalkAction = playerInput.actions.FindAction(
             "Gameplay/ToggleWalk", true);
 
-        if (cameraTransform == null && playerInput.camera != null)
+        if (cameraTransform == null &&
+            playerInput.camera != null)
         {
             cameraTransform = playerInput.camera.transform;
         }
@@ -82,6 +100,13 @@ public class PlayerMovement : MonoBehaviour
     {
         gamepadSprinting = false;
         hardLandingRecoveryRemaining = 0f;
+
+        trackingAirborne = false;
+        confirmedAirborne = false;
+        airborneTime = 0f;
+
+        IsGrounded = true;
+        IsPhysicallyGrounded = false;
     }
 
     private void Update()
@@ -94,10 +119,12 @@ public class PlayerMovement : MonoBehaviour
             return;
         }
 
+        float deltaTime = Time.deltaTime;
+
         // Update hard landing recovery.
         hardLandingRecoveryRemaining = Mathf.Max(
             0f,
-            hardLandingRecoveryRemaining - Time.deltaTime);
+            hardLandingRecoveryRemaining - deltaTime);
 
         bool recovering = IsRecoveringFromHardLanding;
 
@@ -118,7 +145,7 @@ public class PlayerMovement : MonoBehaviour
             gamepadSprinting = false;
         }
 
-        // Device-specific sprint behavior.
+        // Device-specific sprint behaviour.
         bool sprinting;
 
         if (usingGamepad)
@@ -162,7 +189,7 @@ public class PlayerMovement : MonoBehaviour
         Vector3 direction =
             forward * input.y + right * input.x;
 
-        // Prevent horizontal movement during hard landing.
+        // Prevent horizontal movement during recovery.
         if (recovering)
         {
             direction = Vector3.zero;
@@ -187,11 +214,10 @@ public class PlayerMovement : MonoBehaviour
                 transform.rotation,
                 targetRotation,
                 1f - Mathf.Exp(
-                    -rotationSpeed * Time.deltaTime)
-            );
+                    -rotationSpeed * deltaTime));
         }
 
-        // Ground detection and jumping.
+        // Use RAW physical grounding for jumping.
         bool wasGrounded = controller.isGrounded;
         bool jumpedThisFrame = false;
 
@@ -214,51 +240,50 @@ public class PlayerMovement : MonoBehaviour
                     direction.sqrMagnitude > 0.01f;
 
                 JumpSequence++;
+
+                // Intentional jumps bypass fall filtering.
+                trackingAirborne = true;
+                confirmedAirborne = true;
+                airborneTime = 0f;
+                airborneStartHeight = transform.position.y;
+
+                IsGrounded = false;
             }
         }
 
-        // Gravity remains active during recovery.
-        verticalVelocity += gravity * Time.deltaTime;
+        // Preserve existing gravity.
+        verticalVelocity += gravity * deltaTime;
 
         float preCollisionVerticalVelocity =
             verticalVelocity;
 
         Vector3 previousPosition = transform.position;
 
-        // Move the character.
+        // Preserve existing Character Controller movement.
         Vector3 velocity = direction * speed;
         velocity.y = verticalVelocity;
 
         CollisionFlags collisions =
-            controller.Move(velocity * Time.deltaTime);
+            controller.Move(velocity * deltaTime);
 
         // Prevent upward movement through ceilings.
-        if ((collisions & CollisionFlags.Above) != 0
-            && verticalVelocity > 0f)
+        if ((collisions & CollisionFlags.Above) != 0 &&
+            verticalVelocity > 0f)
         {
             verticalVelocity = 0f;
         }
 
-        // Update grounded status after movement.
-        IsGrounded = controller.isGrounded &&
-                     verticalVelocity <= 0f;
+        // Raw physical grounding after movement.
+        IsPhysicallyGrounded =
+            controller.isGrounded &&
+            verticalVelocity <= 0f;
 
-        // Record landing impact.
-        if ((!wasGrounded || jumpedThisFrame) &&
-            IsGrounded)
-        {
-            LandingImpactSpeed = Mathf.Max(
-                0f, -preCollisionVerticalVelocity);
-
-            LandingSequence++;
-
-            // Begin recovery immediately after a hard impact.
-            if (LandingImpactSpeed >= hardLandingThreshold)
-            {
-                hardLandingRecoveryRemaining =
-                    hardLandingRecoveryDuration;
-            }
-        }
+        // Classify genuine falls and minor interruptions.
+        UpdateAirborneState(
+            previousPosition.y,
+            preCollisionVerticalVelocity,
+            jumpedThisFrame,
+            deltaTime);
 
         // Measure actual horizontal movement.
         Vector3 displacement =
@@ -266,8 +291,80 @@ public class PlayerMovement : MonoBehaviour
 
         displacement.y = 0f;
 
-        HorizontalSpeed = Time.deltaTime > 0f
-            ? displacement.magnitude / Time.deltaTime
+        HorizontalSpeed = deltaTime > 0f
+            ? displacement.magnitude / deltaTime
             : 0f;
+    }
+
+    private void UpdateAirborneState(
+        float previousHeight,
+        float impactVelocity,
+        bool jumpedThisFrame,
+        float deltaTime)
+    {
+        if (!IsPhysicallyGrounded)
+        {
+            // Start tracking a potential fall.
+            if (!trackingAirborne)
+            {
+                trackingAirborne = true;
+                confirmedAirborne = false;
+                airborneTime = 0f;
+                airborneStartHeight = previousHeight;
+            }
+
+            airborneTime += deltaTime;
+
+            float fallDistance = Mathf.Max(
+                0f,
+                airborneStartHeight - transform.position.y);
+
+            // Ordinary falls require both sufficient time
+            // and sufficient downward displacement.
+            if (!confirmedAirborne &&
+                airborneTime >= fallGracePeriod &&
+                fallDistance >= minimumFallDistance &&
+                verticalVelocity < 0f)
+            {
+                confirmedAirborne = true;
+            }
+
+            // Keep locomotion active during minor interruptions.
+            IsGrounded = !confirmedAirborne;
+
+            return;
+        }
+
+        // Physical ground contact has been restored.
+        if (trackingAirborne || jumpedThisFrame)
+        {
+            float impactSpeed = Mathf.Max(
+                0f,
+                -impactVelocity);
+
+            bool hardImpact =
+                impactSpeed >= hardLandingThreshold;
+
+            // Only genuine airborne events produce landings.
+            // Hard impacts are never discarded by filtering.
+            if (confirmedAirborne || hardImpact)
+            {
+                LandingImpactSpeed = impactSpeed;
+                LandingSequence++;
+
+                if (hardImpact)
+                {
+                    hardLandingRecoveryRemaining =
+                        hardLandingRecoveryDuration;
+                }
+            }
+
+            // Reset airborne classification.
+            trackingAirborne = false;
+            confirmedAirborne = false;
+            airborneTime = 0f;
+        }
+
+        IsGrounded = true;
     }
 }
