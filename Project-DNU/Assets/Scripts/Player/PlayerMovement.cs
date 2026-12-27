@@ -6,6 +6,14 @@ using UnityEngine.InputSystem;
 [RequireComponent(typeof(PlayerInput))]
 public class PlayerMovement : MonoBehaviour
 {
+    public enum PostureState
+    {
+        Standing,
+        EnteringCrouch,
+        Crouched,
+        ExitingCrouch
+    }
+
     [Header("References")]
     [SerializeField] private Transform cameraTransform;
 
@@ -15,20 +23,27 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float sprintSpeed = 7f;
     [SerializeField] private float rotationSpeed = 12f;
 
+    [Header("Crouch")]
+    [SerializeField] private float crouchSpeed = 1.5f;
+    [SerializeField] private float crouchHeight = 1.2f;
+    [SerializeField] private float enterCrouchDuration = 0.65f;
+    [SerializeField] private float exitCrouchDuration = 0.60f;
+    [SerializeField] private LayerMask obstructionMask = ~0;
+
     [Header("Jump and Gravity")]
     [SerializeField] private float jumpHeight = 1.2f;
     [SerializeField] private float gravity = -20f;
 
     [Header("Fall Detection")]
     [SerializeField, Min(0f)]
-    private float fallGracePeriod = 0.15f;
+    private float fallGracePeriod = 0.25f;
 
     [SerializeField, Min(0f)]
-    private float minimumFallDistance = 0.25f;
+    private float minimumFallDistance = 0.6f;
 
     [Header("Hard Landing Recovery")]
     [SerializeField] private float hardLandingThreshold = 10f;
-    [SerializeField] private float hardLandingRecoveryDuration = 1.1f;
+    [SerializeField] private float hardLandingRecoveryDuration = 1.05f;
 
     private CharacterController controller;
     private PlayerInput playerInput;
@@ -37,30 +52,53 @@ public class PlayerMovement : MonoBehaviour
     private InputAction jumpAction;
     private InputAction sprintAction;
     private InputAction toggleWalkAction;
+    private InputAction crouchAction;
 
     private float verticalVelocity;
     private bool walking;
     private bool gamepadSprinting;
 
+    private float standingHeight;
+    private Vector3 standingCenter;
+    private float standingStepOffset;
+
+    private float postureElapsed;
+    private float postureStartAmount;
+
     private float hardLandingRecoveryRemaining;
 
-    // Airborne classification.
     private bool trackingAirborne;
     private bool confirmedAirborne;
     private float airborneTime;
     private float airborneStartHeight;
 
-    // Physical grounding is separate from animation grounding.
+    public PostureState CurrentPosture { get; private set; }
+        = PostureState.Standing;
+
+    public float CrouchAmount { get; private set; }
+
+    public bool IsCrouching =>
+        CurrentPosture == PostureState.EnteringCrouch ||
+        CurrentPosture == PostureState.Crouched;
+
+    public bool IsPostureTransitioning =>
+        CurrentPosture == PostureState.EnteringCrouch ||
+        CurrentPosture == PostureState.ExitingCrouch;
+
     public bool IsPhysicallyGrounded { get; private set; }
 
-    // Filtered animation telemetry.
     public bool IsGrounded { get; private set; } = true;
 
     public float VerticalVelocity => verticalVelocity;
+
     public float HorizontalSpeed { get; private set; }
+
     public float LandingImpactSpeed { get; private set; }
+
     public bool IsMovingJump { get; private set; }
+
     public uint JumpSequence { get; private set; }
+
     public uint LandingSequence { get; private set; }
 
     public bool IsRecoveringFromHardLanding =>
@@ -73,6 +111,10 @@ public class PlayerMovement : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         playerInput = GetComponent<PlayerInput>();
+
+        standingHeight = controller.height;
+        standingCenter = controller.center;
+        standingStepOffset = controller.stepOffset;
     }
 
     private void Start()
@@ -88,6 +130,9 @@ public class PlayerMovement : MonoBehaviour
 
         toggleWalkAction = playerInput.actions.FindAction(
             "Gameplay/ToggleWalk", true);
+
+        crouchAction = playerInput.actions.FindAction(
+            "Gameplay/Crouch", true);
 
         if (cameraTransform == null &&
             playerInput.camera != null)
@@ -107,6 +152,227 @@ public class PlayerMovement : MonoBehaviour
 
         IsGrounded = true;
         IsPhysicallyGrounded = false;
+
+        CurrentPosture = PostureState.Standing;
+        CrouchAmount = 0f;
+        postureElapsed = 0f;
+        HorizontalSpeed = 0f;
+        verticalVelocity = 0f;
+
+        if (controller != null)
+        {
+            controller.height = standingHeight;
+            controller.center = standingCenter;
+            controller.stepOffset = standingStepOffset;
+        }
+    }
+
+    private float GetCrouchHeight()
+    {
+        return Mathf.Clamp(
+            crouchHeight,
+            controller.radius * 2f,
+            standingHeight);
+    }
+
+    private float GetHeightForAmount(float amount)
+    {
+        return Mathf.Lerp(
+            standingHeight,
+            GetCrouchHeight(),
+            Mathf.Clamp01(amount));
+    }
+
+    private bool CanExpandToHeight(float targetHeight)
+    {
+        if (targetHeight <= controller.height + 0.001f)
+            return true;
+
+        float radius = controller.radius;
+
+        Vector3 currentUpperLocal =
+            controller.center +
+            Vector3.up *
+            (controller.height * 0.5f - radius);
+
+        Vector3 targetCenter = standingCenter;
+
+        targetCenter.y -=
+            (standingHeight - targetHeight) * 0.5f;
+
+        Vector3 targetUpperLocal =
+            targetCenter +
+            Vector3.up *
+            (targetHeight * 0.5f - radius);
+
+        Vector3 currentUpper =
+            transform.TransformPoint(currentUpperLocal);
+
+        Vector3 targetUpper =
+            transform.TransformPoint(targetUpperLocal);
+
+        Vector3 scale = transform.lossyScale;
+
+        float worldRadius = radius *
+            Mathf.Max(
+                Mathf.Abs(scale.x),
+                Mathf.Abs(scale.z));
+
+        float clearanceRadius = Mathf.Max(
+            0.01f,
+            worldRadius - 0.01f);
+
+        Collider[] hits = Physics.OverlapCapsule(
+            currentUpper,
+            targetUpper,
+            clearanceRadius,
+            obstructionMask,
+            QueryTriggerInteraction.Ignore);
+
+        foreach (Collider hit in hits)
+        {
+            if (hit == null || hit == controller)
+                continue;
+
+            if (hit.transform == transform ||
+                hit.transform.IsChildOf(transform))
+                continue;
+
+            if (Physics.GetIgnoreLayerCollision(
+                gameObject.layer,
+                hit.gameObject.layer))
+                continue;
+
+            if (Physics.GetIgnoreCollision(controller, hit))
+                continue;
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private void BeginPostureTransition(
+        PostureState newState)
+    {
+        CurrentPosture = newState;
+        postureElapsed = 0f;
+        postureStartAmount = CrouchAmount;
+        gamepadSprinting = false;
+    }
+
+    private void ApplyPosture(float amount)
+    {
+        amount = Mathf.Clamp01(amount);
+
+        float newHeight = GetHeightForAmount(amount);
+
+        Vector3 newCenter = standingCenter;
+
+        // Preserve the original bottom of the capsule.
+        newCenter.y -=
+            (standingHeight - newHeight) * 0.5f;
+
+        // Preserve the established stair-climbing settings.
+        controller.stepOffset = Mathf.Min(
+            standingStepOffset,
+            newHeight);
+
+        if (Mathf.Abs(controller.height - newHeight) > 0.0001f)
+        {
+            controller.height = newHeight;
+            controller.center = newCenter;
+        }
+
+        CrouchAmount = amount;
+    }
+
+    private void UpdatePosture(
+        bool recovering,
+        float deltaTime)
+    {
+        bool physicallyGrounded = controller.isGrounded;
+
+        // Accept toggles only from stable posture states.
+        if (!recovering &&
+            physicallyGrounded &&
+            !IsPostureTransitioning &&
+            crouchAction.WasPressedThisFrame())
+        {
+            if (CurrentPosture == PostureState.Standing)
+            {
+                BeginPostureTransition(
+                    PostureState.EnteringCrouch);
+            }
+            else if (
+                CurrentPosture == PostureState.Crouched &&
+                CanExpandToHeight(standingHeight))
+            {
+                BeginPostureTransition(
+                    PostureState.ExitingCrouch);
+            }
+        }
+
+        if (!IsPostureTransitioning)
+            return;
+
+        // Pause posture progression during hard landing recovery.
+        if (recovering)
+            return;
+
+        postureElapsed += deltaTime;
+
+        if (CurrentPosture == PostureState.EnteringCrouch)
+        {
+            float progress = Mathf.Clamp01(
+                postureElapsed /
+                Mathf.Max(0.01f, enterCrouchDuration));
+
+            float amount = Mathf.Lerp(
+                postureStartAmount,
+                1f,
+                Mathf.SmoothStep(0f, 1f, progress));
+
+            ApplyPosture(amount);
+
+            if (progress >= 1f)
+            {
+                ApplyPosture(1f);
+                CurrentPosture = PostureState.Crouched;
+            }
+        }
+        else if (
+            CurrentPosture == PostureState.ExitingCrouch)
+        {
+            float progress = Mathf.Clamp01(
+                postureElapsed /
+                Mathf.Max(0.01f, exitCrouchDuration));
+
+            float amount = Mathf.Lerp(
+                postureStartAmount,
+                0f,
+                Mathf.SmoothStep(0f, 1f, progress));
+
+            float desiredHeight =
+                GetHeightForAmount(amount);
+
+            // Recheck clearance throughout expansion.
+            if (!CanExpandToHeight(desiredHeight))
+            {
+                BeginPostureTransition(
+                    PostureState.EnteringCrouch);
+
+                return;
+            }
+
+            ApplyPosture(amount);
+
+            if (progress >= 1f)
+            {
+                ApplyPosture(0f);
+                CurrentPosture = PostureState.Standing;
+            }
+        }
     }
 
     private void Update()
@@ -121,22 +387,33 @@ public class PlayerMovement : MonoBehaviour
 
         float deltaTime = Time.deltaTime;
 
-        // Update hard landing recovery.
         hardLandingRecoveryRemaining = Mathf.Max(
             0f,
             hardLandingRecoveryRemaining - deltaTime);
 
         bool recovering = IsRecoveringFromHardLanding;
 
+        // Capture grounding before changing capsule dimensions.
+        bool wasGrounded = controller.isGrounded;
+
+        UpdatePosture(recovering, deltaTime);
+
+        bool movementLocked =
+            recovering || IsPostureTransitioning;
+
+        bool fullyStanding =
+            CurrentPosture == PostureState.Standing;
+
         Vector2 input = moveAction.ReadValue<Vector2>();
+
         input = Vector2.ClampMagnitude(input, 1f);
 
         bool usingGamepad =
             playerInput.currentControlScheme == "Gamepad";
 
-        // Toggle walking.
         bool walkToggled =
-            !recovering &&
+            !movementLocked &&
+            fullyStanding &&
             toggleWalkAction.WasPressedThisFrame();
 
         if (walkToggled)
@@ -145,12 +422,12 @@ public class PlayerMovement : MonoBehaviour
             gamepadSprinting = false;
         }
 
-        // Device-specific sprint behaviour.
         bool sprinting;
 
         if (usingGamepad)
         {
-            if (!recovering &&
+            if (!movementLocked &&
+                fullyStanding &&
                 sprintAction.WasPressedThisFrame() &&
                 !walkToggled &&
                 input.sqrMagnitude > 0.01f)
@@ -158,12 +435,11 @@ public class PlayerMovement : MonoBehaviour
                 gamepadSprinting = !gamepadSprinting;
 
                 if (gamepadSprinting)
-                {
                     walking = false;
-                }
             }
 
-            if (input.sqrMagnitude <= 0.01f)
+            if (input.sqrMagnitude <= 0.01f ||
+                !fullyStanding)
             {
                 gamepadSprinting = false;
             }
@@ -173,10 +449,12 @@ public class PlayerMovement : MonoBehaviour
         else
         {
             gamepadSprinting = false;
-            sprinting = sprintAction.IsPressed();
+
+            sprinting =
+                fullyStanding &&
+                sprintAction.IsPressed();
         }
 
-        // Camera-relative movement.
         Vector3 forward = cameraTransform.forward;
         Vector3 right = cameraTransform.right;
 
@@ -189,22 +467,18 @@ public class PlayerMovement : MonoBehaviour
         Vector3 direction =
             forward * input.y + right * input.x;
 
-        // Prevent horizontal movement during recovery.
-        if (recovering)
-        {
+        if (movementLocked)
             direction = Vector3.zero;
-        }
 
-        // Select movement speed.
         float speed = walking ? walkSpeed : runSpeed;
 
         if (sprinting)
-        {
             speed = sprintSpeed;
-        }
 
-        // Rotate towards movement direction.
-        if (!recovering &&
+        if (!fullyStanding)
+            speed = crouchSpeed;
+
+        if (!movementLocked &&
             direction.sqrMagnitude > 0.01f)
         {
             Quaternion targetRotation =
@@ -217,22 +491,19 @@ public class PlayerMovement : MonoBehaviour
                     -rotationSpeed * deltaTime));
         }
 
-        // Use RAW physical grounding for jumping.
-        bool wasGrounded = controller.isGrounded;
         bool jumpedThisFrame = false;
 
         if (wasGrounded)
         {
             if (verticalVelocity < 0f)
-            {
                 verticalVelocity = -2f;
-            }
 
-            if (!recovering &&
+            if (!movementLocked &&
+                fullyStanding &&
                 jumpAction.WasPressedThisFrame())
             {
-                verticalVelocity =
-                    Mathf.Sqrt(jumpHeight * -2f * gravity);
+                verticalVelocity = Mathf.Sqrt(
+                    jumpHeight * -2f * gravity);
 
                 jumpedThisFrame = true;
 
@@ -241,7 +512,6 @@ public class PlayerMovement : MonoBehaviour
 
                 JumpSequence++;
 
-                // Intentional jumps bypass fall filtering.
                 trackingAirborne = true;
                 confirmedAirborne = true;
                 airborneTime = 0f;
@@ -251,7 +521,6 @@ public class PlayerMovement : MonoBehaviour
             }
         }
 
-        // Preserve existing gravity.
         verticalVelocity += gravity * deltaTime;
 
         float preCollisionVerticalVelocity =
@@ -259,33 +528,28 @@ public class PlayerMovement : MonoBehaviour
 
         Vector3 previousPosition = transform.position;
 
-        // Preserve existing Character Controller movement.
         Vector3 velocity = direction * speed;
         velocity.y = verticalVelocity;
 
         CollisionFlags collisions =
             controller.Move(velocity * deltaTime);
 
-        // Prevent upward movement through ceilings.
         if ((collisions & CollisionFlags.Above) != 0 &&
             verticalVelocity > 0f)
         {
             verticalVelocity = 0f;
         }
 
-        // Raw physical grounding after movement.
         IsPhysicallyGrounded =
             controller.isGrounded &&
             verticalVelocity <= 0f;
 
-        // Classify genuine falls and minor interruptions.
         UpdateAirborneState(
             previousPosition.y,
             preCollisionVerticalVelocity,
             jumpedThisFrame,
             deltaTime);
 
-        // Measure actual horizontal movement.
         Vector3 displacement =
             transform.position - previousPosition;
 
@@ -304,7 +568,6 @@ public class PlayerMovement : MonoBehaviour
     {
         if (!IsPhysicallyGrounded)
         {
-            // Start tracking a potential fall.
             if (!trackingAirborne)
             {
                 trackingAirborne = true;
@@ -319,8 +582,6 @@ public class PlayerMovement : MonoBehaviour
                 0f,
                 airborneStartHeight - transform.position.y);
 
-            // Ordinary falls require both sufficient time
-            // and sufficient downward displacement.
             if (!confirmedAirborne &&
                 airborneTime >= fallGracePeriod &&
                 fallDistance >= minimumFallDistance &&
@@ -329,13 +590,11 @@ public class PlayerMovement : MonoBehaviour
                 confirmedAirborne = true;
             }
 
-            // Keep locomotion active during minor interruptions.
             IsGrounded = !confirmedAirborne;
 
             return;
         }
 
-        // Physical ground contact has been restored.
         if (trackingAirborne || jumpedThisFrame)
         {
             float impactSpeed = Mathf.Max(
@@ -345,8 +604,6 @@ public class PlayerMovement : MonoBehaviour
             bool hardImpact =
                 impactSpeed >= hardLandingThreshold;
 
-            // Only genuine airborne events produce landings.
-            // Hard impacts are never discarded by filtering.
             if (confirmedAirborne || hardImpact)
             {
                 LandingImpactSpeed = impactSpeed;
@@ -359,7 +616,6 @@ public class PlayerMovement : MonoBehaviour
                 }
             }
 
-            // Reset airborne classification.
             trackingAirborne = false;
             confirmedAirborne = false;
             airborneTime = 0f;

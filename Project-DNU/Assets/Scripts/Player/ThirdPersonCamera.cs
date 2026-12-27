@@ -13,6 +13,13 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float gamepadSensitivity = 180f;
     [SerializeField] private float distance = 4f;
 
+    [Header("Crouch Camera")]
+    [SerializeField, Min(0f)]
+    private float crouchHeightOffset = 0.4f;
+
+    [SerializeField, Min(0.01f)]
+    private float crouchSmoothTime = 0.05f;
+
     [Header("Vertical Rotation")]
     [SerializeField] private float minPitch = -30f;
     [SerializeField] private float maxPitch = 70f;
@@ -22,10 +29,14 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private LayerMask collisionMask;
 
     private PlayerInput playerInput;
+    private PlayerMovement playerMovement;
     private InputAction lookAction;
 
     private float yaw;
     private float pitch = 15f;
+
+    private float currentTargetHeight;
+    private float targetHeightVelocity;
 
     private void Start()
     {
@@ -45,10 +56,15 @@ public class ThirdPersonCamera : MonoBehaviour
             return;
         }
 
+        playerMovement = target.GetComponent<PlayerMovement>();
+
         lookAction = playerInput.actions.FindAction(
             "Gameplay/Look", true);
 
         yaw = target.eulerAngles.y;
+
+        currentTargetHeight = GetDesiredTargetHeight();
+        targetHeightVelocity = 0f;
 
         UpdateCursorState();
     }
@@ -62,13 +78,41 @@ public class ThirdPersonCamera : MonoBehaviour
         }
     }
 
+    private float GetDesiredTargetHeight()
+    {
+        float crouchAmount = playerMovement != null
+            ? Mathf.Clamp01(playerMovement.CrouchAmount)
+            : 0f;
+
+        return targetHeight -
+            crouchHeightOffset * crouchAmount;
+    }
+
+    private void UpdateCameraHeight()
+    {
+        float desiredHeight = GetDesiredTargetHeight();
+
+        currentTargetHeight = Mathf.SmoothDamp(
+            currentTargetHeight,
+            desiredHeight,
+            ref targetHeightVelocity,
+            Mathf.Max(0.01f, crouchSmoothTime),
+            Mathf.Infinity,
+            Time.deltaTime);
+    }
+
     private void LateUpdate()
     {
-        if (target == null || playerInput == null ||
-            !playerInput.inputIsActive || lookAction == null)
+        if (target == null ||
+            playerInput == null ||
+            !playerInput.inputIsActive ||
+            lookAction == null)
+        {
             return;
+        }
 
-        Vector2 lookInput = lookAction.ReadValue<Vector2>();
+        Vector2 lookInput =
+            lookAction.ReadValue<Vector2>();
 
         bool usingGamepad =
             playerInput.currentControlScheme == "Gamepad";
@@ -77,7 +121,6 @@ public class ThirdPersonCamera : MonoBehaviour
             ? gamepadSensitivity * Time.deltaTime
             : sensitivity;
 
-        // Rotate camera
         if (usingGamepad ||
             Cursor.lockState == CursorLockMode.Locked)
         {
@@ -85,19 +128,26 @@ public class ThirdPersonCamera : MonoBehaviour
             pitch -= lookInput.y * lookMultiplier;
         }
 
-        pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+        pitch = Mathf.Clamp(
+            pitch,
+            minPitch,
+            maxPitch);
 
         Quaternion rotation =
             Quaternion.Euler(pitch, yaw, 0f);
 
-        Vector3 pivot =
-            target.position + Vector3.up * targetHeight;
+        // Follow the coordinated physical posture.
+        UpdateCameraHeight();
 
-        Vector3 direction = rotation * Vector3.back;
+        Vector3 pivot =
+            target.position +
+            Vector3.up * currentTargetHeight;
+
+        Vector3 direction =
+            rotation * Vector3.back;
 
         float actualDistance = distance;
 
-        // Prevent camera clipping through obstacles
         if (Physics.SphereCast(
             pivot,
             collisionRadius,
@@ -108,7 +158,8 @@ public class ThirdPersonCamera : MonoBehaviour
             QueryTriggerInteraction.Ignore))
         {
             actualDistance = Mathf.Max(
-                0.1f, hit.distance - 0.05f);
+                0.1f,
+                hit.distance - 0.05f);
         }
 
         transform.position =

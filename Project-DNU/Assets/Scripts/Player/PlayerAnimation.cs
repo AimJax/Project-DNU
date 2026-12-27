@@ -13,16 +13,27 @@ public class PlayerAnimation : NetworkBehaviour
     [SerializeField] private float walkSpeed = 2f;
     [SerializeField] private float jogSpeed = 4.5f;
     [SerializeField] private float sprintSpeed = 7f;
+    [SerializeField] private float crouchSpeed = 1.5f;
+
+    [Header("Remote Crouch Collider")]
+    [SerializeField] private float crouchHeight = 1.2f;
 
     [Header("Animation Settings")]
     [SerializeField] private float dampingTime = 0.12f;
     [SerializeField] private float idleThreshold = 0.08f;
+
+    [Header("Crouch Animation Settings")]
+    [SerializeField] private float crouchDampingTime = 0.08f;
+    [SerializeField] private float remotePostureSmoothTime = 0.08f;
 
     [Header("Airborne Settings")]
     [SerializeField] private float hardLandingThreshold = 10f;
 
     private static readonly int SpeedHash =
         Animator.StringToHash("Speed");
+
+    private static readonly int CrouchSpeedHash =
+        Animator.StringToHash("CrouchSpeed");
 
     private static readonly int GroundedHash =
         Animator.StringToHash("Grounded");
@@ -39,15 +50,24 @@ public class PlayerAnimation : NetworkBehaviour
     private static readonly int HardLandingHash =
         Animator.StringToHash("HardLanding");
 
+    private static readonly int IsCrouchingHash =
+        Animator.StringToHash("IsCrouching");
+
     private PlayerMovement movement;
-    private Vector3 previousPosition;
+    private CharacterController remoteController;
+
+    private float standingHeight;
+    private Vector3 standingCenter;
+    private float standingStepOffset;
+
+    private float remoteCrouchAmount;
+    private float remotePostureVelocity;
 
     private uint lastJumpSequence;
     private uint lastLandingSequence;
 
     private bool hardLanding;
 
-    // Owner-authoritative animation telemetry
     private NetworkVariable<bool> networkGrounded =
         new NetworkVariable<bool>(
             true,
@@ -78,9 +98,37 @@ public class PlayerAnimation : NetworkBehaviour
             NetworkVariableReadPermission.Everyone,
             NetworkVariableWritePermission.Owner);
 
+    private NetworkVariable<byte> networkPosture =
+        new NetworkVariable<byte>(
+            0,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Owner);
+
+    private NetworkVariable<float> networkCrouchAmount =
+        new NetworkVariable<float>(
+            0f,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Owner);
+
+    private NetworkVariable<float> networkHorizontalSpeed =
+        new NetworkVariable<float>(
+            0f,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Owner);
+
     private void Awake()
     {
         movement = GetComponent<PlayerMovement>();
+
+        remoteController =
+            GetComponent<CharacterController>();
+
+        if (remoteController != null)
+        {
+            standingHeight = remoteController.height;
+            standingCenter = remoteController.center;
+            standingStepOffset = remoteController.stepOffset;
+        }
 
         if (animator == null)
         {
@@ -90,58 +138,136 @@ public class PlayerAnimation : NetworkBehaviour
 
     private void OnEnable()
     {
-        previousPosition = transform.position;
+        remotePostureVelocity = 0f;
     }
 
     public override void OnNetworkSpawn()
     {
-        previousPosition = transform.position;
-
         lastJumpSequence = IsOwner
             ? movement.JumpSequence
             : networkJumpSequence.Value;
 
         lastLandingSequence = movement.LandingSequence;
+
+        remoteCrouchAmount = networkCrouchAmount.Value;
+        remotePostureVelocity = 0f;
+
+        if (!IsOwner)
+        {
+            ApplyRemoteCollider(remoteCrouchAmount);
+        }
     }
 
-    private void LateUpdate()
+    private void Update()
     {
-        Vector3 currentPosition = transform.position;
-        Vector3 displacement =
-            currentPosition - previousPosition;
+        if (animator == null ||
+            movement == null ||
+            Time.deltaTime <= 0f)
+        {
+            return;
+        }
 
-        previousPosition = currentPosition;
+        bool localPlayer = !IsSpawned || IsOwner;
 
-        if (animator == null || Time.deltaTime <= 0f)
+        if (localPlayer && !movement.isActiveAndEnabled)
             return;
 
-        // Preserve existing locomotion calculation.
-        displacement.y = 0f;
+        PlayerMovement.PostureState posture =
+            localPlayer
+                ? movement.CurrentPosture
+                : (PlayerMovement.PostureState)
+                    networkPosture.Value;
 
         float horizontalSpeed =
-            displacement.magnitude / Time.deltaTime;
+            localPlayer
+                ? movement.HorizontalSpeed
+                : networkHorizontalSpeed.Value;
 
-        float animationSpeed =
-            CalculateAnimationSpeed(horizontalSpeed);
+        bool grounded =
+            localPlayer
+                ? movement.IsGrounded
+                : networkGrounded.Value;
 
-        animator.SetFloat(
-            SpeedHash,
-            animationSpeed,
-            dampingTime,
-            Time.deltaTime);
+        bool transitioning =
+            posture ==
+                PlayerMovement.PostureState.EnteringCrouch ||
+            posture ==
+                PlayerMovement.PostureState.ExitingCrouch;
 
-        // Offline players and online owners use
-        // their actual movement telemetry.
-        if (!IsSpawned || IsOwner)
+        bool crouchRequested =
+            posture ==
+                PlayerMovement.PostureState.EnteringCrouch ||
+            posture ==
+                PlayerMovement.PostureState.Crouched;
+
+        bool fullyCrouched =
+            posture ==
+                PlayerMovement.PostureState.Crouched;
+
+        float standingAnimationSpeed = 0f;
+        float crouchAnimationSpeed = 0f;
+
+        if (!transitioning)
         {
-            if (movement == null || !movement.isActiveAndEnabled)
-                return;
+            if (fullyCrouched && grounded)
+            {
+                crouchAnimationSpeed =
+                    CalculateCrouchAnimationSpeed(
+                        horizontalSpeed);
+            }
+            else
+            {
+                standingAnimationSpeed =
+                    CalculateAnimationSpeed(
+                        horizontalSpeed);
+            }
+        }
 
+        // Standing and crouching now use independent
+        // animation parameters.
+        if (transitioning)
+        {
+            animator.SetFloat(SpeedHash, 0f);
+            animator.SetFloat(CrouchSpeedHash, 0f);
+        }
+        else
+        {
+            animator.SetFloat(
+                SpeedHash,
+                standingAnimationSpeed,
+                dampingTime,
+                Time.deltaTime);
+
+            animator.SetFloat(
+                CrouchSpeedHash,
+                crouchAnimationSpeed,
+                crouchDampingTime,
+                Time.deltaTime);
+        }
+
+        animator.SetBool(
+            IsCrouchingHash,
+            crouchRequested && grounded);
+
+        if (localPlayer)
+        {
             UpdateLocalAirborneAnimation();
+
+            if (IsSpawned && IsOwner)
+            {
+                networkPosture.Value = (byte)posture;
+
+                networkCrouchAmount.Value =
+                    movement.CrouchAmount;
+
+                networkHorizontalSpeed.Value =
+                    horizontalSpeed;
+            }
         }
         else
         {
             UpdateRemoteAirborneAnimation();
+            UpdateRemoteCrouchCollider();
         }
     }
 
@@ -184,14 +310,19 @@ public class PlayerAnimation : NetworkBehaviour
             hardLanding,
             jumped);
 
-        // Never write network variables in offline mode.
         if (IsSpawned && IsOwner)
         {
             networkGrounded.Value = grounded;
-            networkVerticalVelocity.Value = verticalVelocity;
+
+            networkVerticalVelocity.Value =
+                verticalVelocity;
+
             networkMovingJump.Value = movingJump;
+
             networkHardLanding.Value = hardLanding;
-            networkJumpSequence.Value = movement.JumpSequence;
+
+            networkJumpSequence.Value =
+                movement.JumpSequence;
         }
     }
 
@@ -220,13 +351,17 @@ public class PlayerAnimation : NetworkBehaviour
         bool isHardLanding,
         bool jumped)
     {
-        animator.SetBool(GroundedHash, grounded);
+        animator.SetBool(
+            GroundedHash,
+            grounded);
 
         animator.SetFloat(
             VerticalVelocityHash,
             verticalVelocity);
 
-        animator.SetBool(MovingJumpHash, movingJump);
+        animator.SetBool(
+            MovingJumpHash,
+            movingJump);
 
         animator.SetBool(
             HardLandingHash,
@@ -239,6 +374,67 @@ public class PlayerAnimation : NetworkBehaviour
         }
     }
 
+    private void UpdateRemoteCrouchCollider()
+    {
+        if (!IsSpawned ||
+            IsOwner ||
+            remoteController == null)
+        {
+            return;
+        }
+
+        remoteCrouchAmount = Mathf.SmoothDamp(
+            remoteCrouchAmount,
+            networkCrouchAmount.Value,
+            ref remotePostureVelocity,
+            Mathf.Max(0.01f, remotePostureSmoothTime),
+            Mathf.Infinity,
+            Time.deltaTime);
+
+        ApplyRemoteCollider(remoteCrouchAmount);
+    }
+
+    private void ApplyRemoteCollider(float amount)
+    {
+        if (remoteController == null)
+            return;
+
+        float minimumHeight = Mathf.Clamp(
+            crouchHeight,
+            remoteController.radius * 2f,
+            standingHeight);
+
+        float newHeight = Mathf.Lerp(
+            standingHeight,
+            minimumHeight,
+            Mathf.Clamp01(amount));
+
+        Vector3 newCenter = standingCenter;
+
+        newCenter.y -=
+            (standingHeight - newHeight) * 0.5f;
+
+        remoteController.stepOffset = Mathf.Min(
+            standingStepOffset,
+            newHeight);
+
+        if (Mathf.Abs(
+            remoteController.height - newHeight) > 0.0001f)
+        {
+            remoteController.height = newHeight;
+            remoteController.center = newCenter;
+        }
+    }
+
+    private float CalculateCrouchAnimationSpeed(float speed)
+    {
+        if (speed <= idleThreshold)
+            return 0f;
+
+        return Mathf.Clamp01(
+            speed / Mathf.Max(0.01f, crouchSpeed)) * 1.5f;
+    }
+
     private float CalculateAnimationSpeed(float speed)
     {
         if (speed <= idleThreshold)
@@ -247,16 +443,22 @@ public class PlayerAnimation : NetworkBehaviour
         if (speed <= walkSpeed)
         {
             return Mathf.InverseLerp(
-                0f, walkSpeed, speed);
+                0f,
+                walkSpeed,
+                speed);
         }
 
         if (speed <= jogSpeed)
         {
             return 1f + Mathf.InverseLerp(
-                walkSpeed, jogSpeed, speed);
+                walkSpeed,
+                jogSpeed,
+                speed);
         }
 
         return 2f + Mathf.InverseLerp(
-            jogSpeed, sprintSpeed, speed);
+            jogSpeed,
+            sprintSpeed,
+            speed);
     }
 }

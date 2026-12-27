@@ -141,6 +141,13 @@ MonoBehaviour:
   runSpeed: 4.5
   sprintSpeed: 7
   rotationSpeed: 12
+  crouchSpeed: 1.5
+  crouchHeight: 1.2
+  enterCrouchDuration: 0.65
+  exitCrouchDuration: 0.6
+  obstructionMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
   jumpHeight: 1.2
   gravity: -20
   fallGracePeriod: 0.25
@@ -284,8 +291,12 @@ MonoBehaviour:
   walkSpeed: 2
   jogSpeed: 4.5
   sprintSpeed: 7
+  crouchSpeed: 1.5
+  crouchHeight: 1.2
   dampingTime: 0.12
   idleThreshold: 0.08
+  crouchDampingTime: 0.08
+  remotePostureSmoothTime: 0.08
   hardLandingThreshold: 10
 --- !u!1 &4901676356171110988
 GameObject:
@@ -442,6 +453,8 @@ MonoBehaviour:
   sensitivity: 0.15
   gamepadSensitivity: 180
   distance: 4
+  crouchHeightOffset: 0.4
+  crouchSmoothTime: 0.05
   minPitch: -30
   maxPitch: 70
   collisionRadius: 0.2
