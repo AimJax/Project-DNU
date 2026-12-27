@@ -1,8 +1,39 @@
 
+using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.Netcode;
+using Unity.Collections;
 
-public class PlayerInventory : MonoBehaviour
+public struct NetworkInventorySlot :
+    INetworkSerializable,
+    IEquatable<NetworkInventorySlot>
+{
+    public FixedString64Bytes ItemID;
+    public int Quantity;
+
+    public NetworkInventorySlot(string itemID, int quantity)
+    {
+        ItemID = new FixedString64Bytes(itemID);
+        Quantity = quantity;
+    }
+
+    public void NetworkSerialize<T>(
+        BufferSerializer<T> serializer)
+        where T : IReaderWriter
+    {
+        serializer.SerializeValue(ref ItemID);
+        serializer.SerializeValue(ref Quantity);
+    }
+
+    public bool Equals(NetworkInventorySlot other)
+    {
+        return ItemID.Equals(other.ItemID) &&
+               Quantity == other.Quantity;
+    }
+}
+
+public class PlayerInventory : NetworkBehaviour
 {
     [System.Serializable]
     public class InventorySlot
@@ -15,14 +46,138 @@ public class PlayerInventory : MonoBehaviour
     [Min(1)]
     public int maxSlots = 20;
 
+    [Header("Item Database")]
+    [SerializeField]
+    private List<ItemData> itemCatalog = new();
+
     [SerializeField]
     private List<InventorySlot> items = new();
 
+    private NetworkList<NetworkInventorySlot> networkItems =
+        new NetworkList<NetworkInventorySlot>(
+            null,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+    private bool suppressNetworkCallback;
+
     public IReadOnlyList<InventorySlot> Items => items;
+
+    private bool CanModifyInventory =>
+        !IsSpawned || IsServer;
+
+    public override void OnNetworkSpawn()
+    {
+        networkItems.OnListChanged += OnNetworkListChanged;
+
+        if (IsServer && networkItems.Count == 0 && items.Count > 0)
+        {
+            SyncToNetworkList();
+        }
+        else
+        {
+            RebuildFromNetworkList();
+        }
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        networkItems.OnListChanged -= OnNetworkListChanged;
+    }
+
+    private ItemData FindItem(string itemID)
+    {
+        if (string.IsNullOrWhiteSpace(itemID))
+            return null;
+
+        foreach (ItemData entry in itemCatalog)
+        {
+            if (entry != null && entry.itemID == itemID)
+                return entry;
+        }
+
+        return null;
+    }
+
+    private void OnNetworkListChanged(
+        NetworkListEvent<NetworkInventorySlot> change)
+    {
+        if (suppressNetworkCallback)
+            return;
+
+        RebuildFromNetworkList();
+    }
+
+    private void RebuildFromNetworkList()
+    {
+        if (!IsSpawned)
+            return;
+
+        items.Clear();
+
+        foreach (NetworkInventorySlot slot in networkItems)
+        {
+            ItemData item = FindItem(slot.ItemID.ToString());
+
+            if (item == null)
+            {
+                Debug.LogError(
+                    "[DNU Inventory] Missing ItemData: " +
+                    slot.ItemID
+                );
+
+                continue;
+            }
+
+            if (slot.Quantity <= 0)
+                continue;
+
+            items.Add(new InventorySlot
+            {
+                item = item,
+                quantity = slot.Quantity
+            });
+        }
+    }
+
+    private void SyncToNetworkList()
+    {
+        if (!IsSpawned || !IsServer)
+            return;
+
+        suppressNetworkCallback = true;
+
+        try
+        {
+            networkItems.Clear();
+
+            foreach (InventorySlot slot in items)
+            {
+                if (slot.item == null ||
+                    string.IsNullOrWhiteSpace(slot.item.itemID) ||
+                    slot.quantity <= 0)
+                    continue;
+
+                networkItems.Add(
+                    new NetworkInventorySlot(
+                        slot.item.itemID,
+                        slot.quantity
+                    )
+                );
+            }
+        }
+        finally
+        {
+            suppressNetworkCallback = false;
+        }
+    }
 
     public bool CanAddItem(ItemData item, int quantity)
     {
-        if (item == null || quantity <= 0)
+        if (!CanModifyInventory ||
+            item == null ||
+            quantity <= 0)
             return false;
 
         long remaining = quantity;
@@ -35,17 +190,19 @@ public class PlayerInventory : MonoBehaviour
         {
             foreach (InventorySlot slot in items)
             {
-                if (slot.item == item)
-                {
-                    remaining -= Mathf.Max(
-                        0, stackLimit - slot.quantity
-                    );
-                }
+                if (slot.item != item)
+                    continue;
+
+                remaining -= Mathf.Max(
+                    0,
+                    stackLimit - slot.quantity
+                );
             }
         }
 
         long freeSlots = Mathf.Max(
-            0, maxSlots - items.Count
+            0,
+            maxSlots - items.Count
         );
 
         return remaining <= freeSlots * stackLimit;
@@ -55,6 +212,16 @@ public class PlayerInventory : MonoBehaviour
     {
         if (!CanAddItem(item, quantity))
             return false;
+
+        if (IsSpawned &&
+            string.IsNullOrWhiteSpace(item.itemID))
+        {
+            Debug.LogError(
+                "[DNU Inventory] Networked items require an Item ID."
+            );
+
+            return false;
+        }
 
         int remaining = quantity;
 
@@ -70,11 +237,13 @@ public class PlayerInventory : MonoBehaviour
                     continue;
 
                 int space = Mathf.Max(
-                    0, stackLimit - slot.quantity
+                    0,
+                    stackLimit - slot.quantity
                 );
 
                 int amount = Mathf.Min(
-                    space, remaining
+                    space,
+                    remaining
                 );
 
                 slot.quantity += amount;
@@ -88,7 +257,8 @@ public class PlayerInventory : MonoBehaviour
         while (remaining > 0)
         {
             int amount = Mathf.Min(
-                remaining, stackLimit
+                remaining,
+                stackLimit
             );
 
             items.Add(new InventorySlot
@@ -100,8 +270,10 @@ public class PlayerInventory : MonoBehaviour
             remaining -= amount;
         }
 
+        SyncToNetworkList();
+
         Debug.Log(
-            $"Picked up {quantity}x {item.itemName}"
+            $"[DNU Inventory] Added {quantity}x {item.itemName}"
         );
 
         return true;
@@ -109,6 +281,9 @@ public class PlayerInventory : MonoBehaviour
 
     public int GetItemCount(ItemData item)
     {
+        if (item == null)
+            return 0;
+
         int total = 0;
 
         foreach (InventorySlot slot in items)
@@ -122,7 +297,9 @@ public class PlayerInventory : MonoBehaviour
 
     public bool RemoveItem(ItemData item, int quantity)
     {
-        if (item == null || quantity <= 0)
+        if (!CanModifyInventory ||
+            item == null ||
+            quantity <= 0)
             return false;
 
         if (GetItemCount(item) < quantity)
@@ -138,7 +315,8 @@ public class PlayerInventory : MonoBehaviour
                 continue;
 
             int amount = Mathf.Min(
-                remaining, slot.quantity
+                remaining,
+                slot.quantity
             );
 
             slot.quantity -= amount;
@@ -148,9 +326,15 @@ public class PlayerInventory : MonoBehaviour
                 items.RemoveAt(i);
 
             if (remaining <= 0)
-                return true;
+                break;
         }
 
-        return false;
+        SyncToNetworkList();
+
+        Debug.Log(
+            $"[DNU Inventory] Removed {quantity}x {item.itemName}"
+        );
+
+        return true;
     }
 }

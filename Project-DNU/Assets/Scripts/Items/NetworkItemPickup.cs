@@ -34,9 +34,26 @@ public class NetworkItemPickup :
         collected = false;
     }
 
+    public override void OnNetworkDespawn()
+    {
+        collected = true;
+
+        foreach (Renderer renderer in
+            GetComponentsInChildren<Renderer>(true))
+        {
+            renderer.enabled = false;
+        }
+
+        foreach (Collider collider in
+            GetComponentsInChildren<Collider>(true))
+        {
+            collider.enabled = false;
+        }
+    }
+
     public string GetInteractionPrompt()
     {
-        if (item == null)
+        if (!Available)
             return "";
 
         return $"Pick Up {item.itemName} x{quantity}";
@@ -77,6 +94,9 @@ public class NetworkItemPickup :
         if (collected || player == null)
             return false;
 
+        if (IsSpawned && !IsServer)
+            return false;
+
         if (!CanInteract(player.transform))
             return false;
 
@@ -85,8 +105,11 @@ public class NetworkItemPickup :
 
         if (inventory == null)
         {
-            inventory =
-                player.AddComponent<PlayerInventory>();
+            Debug.LogError(
+                "[DNU Pickup] PlayerInventory is missing."
+            );
+
+            return false;
         }
 
         if (!inventory.AddItem(item, quantity))
@@ -99,7 +122,14 @@ public class NetworkItemPickup :
 
         if (IsSpawned && IsServer)
         {
-            NetworkObject.Despawn(true);
+            if (NetworkObject.InScenePlaced == true)
+            {
+                NetworkObject.Despawn(false);
+            }
+            else
+            {
+                NetworkObject.Despawn(true);
+            }
         }
         else
         {

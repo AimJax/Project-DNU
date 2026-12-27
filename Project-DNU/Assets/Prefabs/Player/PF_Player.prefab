@@ -18,6 +18,7 @@ GameObject:
   - component: {fileID: 5595287642006491073}
   - component: {fileID: 8535548156658470010}
   - component: {fileID: 5133450749814358954}
+  - component: {fileID: -4099783636775002633}
   m_Layer: 3
   m_Name: PF_Player
   m_TagString: Untagged
@@ -196,7 +197,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 3173646786
+  GlobalObjectIdHash: 1641016319
   InScenePlacedSourceGlobalObjectIdHash: 0
   GhostObject: {fileID: 0}
   HasGhost: 0
@@ -298,6 +299,23 @@ MonoBehaviour:
   crouchDampingTime: 0.08
   remotePostureSmoothTime: 0.08
   hardLandingThreshold: 10
+--- !u!114 &-4099783636775002633
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1616471208814355239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 83b15f0c10f6f204b94392af2b4cee93, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerInventory
+  ShowTopMostFoldoutHeaderGroup: 1
+  maxSlots: 20
+  itemCatalog:
+  - {fileID: 11400000, guid: 1604fda8e3cb82b44a98de5dacbe3f29, type: 2}
+  items: []
 --- !u!1 &4901676356171110988
 GameObject:
   m_ObjectHideFlags: 0
