@@ -143,6 +143,8 @@ MonoBehaviour:
   rotationSpeed: 12
   jumpHeight: 1.2
   gravity: -20
+  hardLandingThreshold: 10
+  hardLandingRecoveryDuration: 1.05
 --- !u!114 &3972533443096780335
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -275,12 +277,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5166e014bde63b479d60bd4dbd2a7e4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerAnimation
+  ShowTopMostFoldoutHeaderGroup: 1
   animator: {fileID: 8422821024683747024}
   walkSpeed: 2
   jogSpeed: 4.5
   sprintSpeed: 7
   dampingTime: 0.12
   idleThreshold: 0.08
+  hardLandingThreshold: 10
 --- !u!1 &4901676356171110988
 GameObject:
   m_ObjectHideFlags: 0
