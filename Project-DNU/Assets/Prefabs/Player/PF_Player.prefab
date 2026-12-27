@@ -157,9 +157,10 @@ MonoBehaviour:
     serializedVersion: 2
     m_Bits: 4294967295
   fallGracePeriod: 0.35
-  minimumFallDistance: 0.8
   hardLandingThreshold: 10
   hardLandingRecoveryDuration: 1.05
+  shortLandingMinimumDrop: 0.5
+  fallAnimationMinimumDrop: 1.5
 --- !u!114 &3972533443096780335
 MonoBehaviour:
   m_ObjectHideFlags: 0
