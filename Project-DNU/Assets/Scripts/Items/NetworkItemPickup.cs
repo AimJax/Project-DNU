@@ -1,0 +1,134 @@
+
+using UnityEngine;
+using Unity.Netcode;
+using UnityEngine.InputSystem;
+
+[RequireComponent(typeof(NetworkObject))]
+public class NetworkItemPickup :
+    NetworkBehaviour, IInteractable
+{
+    [Header("Item Settings")]
+    public ItemData item;
+
+    [Min(1)]
+    public int quantity = 1;
+
+    [Header("Interaction Settings")]
+    public float interactionDistance = 2.5f;
+
+    private bool collected;
+
+    public Transform InteractionPoint => transform;
+
+    private bool Available =>
+        isActiveAndEnabled &&
+        !collected &&
+        item != null &&
+        quantity > 0 &&
+        (PlayerInteraction.OnlineSession
+            ? IsSpawned
+            : !IsSpawned);
+
+    public override void OnNetworkSpawn()
+    {
+        collected = false;
+    }
+
+    public string GetInteractionPrompt()
+    {
+        if (item == null)
+            return "";
+
+        return $"Pick Up {item.itemName} x{quantity}";
+    }
+
+    public bool CanInteract(Transform player)
+    {
+        if (!Available || player == null)
+            return false;
+
+        return Vector3.Distance(
+            player.position,
+            transform.position
+        ) <= interactionDistance;
+    }
+
+    public void Interact(PlayerInput player)
+    {
+        if (!PlayerInteraction.CanControlPlayer(player))
+            return;
+
+        if (!CanInteract(player.transform))
+            return;
+
+        if (PlayerInteraction.OnlineSession)
+        {
+            if (IsSpawned && IsClient)
+                PickupRpc();
+        }
+        else
+        {
+            TryCollect(player.gameObject);
+        }
+    }
+
+    private bool TryCollect(GameObject player)
+    {
+        if (collected || player == null)
+            return false;
+
+        if (!CanInteract(player.transform))
+            return false;
+
+        PlayerInventory inventory =
+            player.GetComponent<PlayerInventory>();
+
+        if (inventory == null)
+        {
+            inventory =
+                player.AddComponent<PlayerInventory>();
+        }
+
+        if (!inventory.AddItem(item, quantity))
+        {
+            Debug.Log("Inventory is full.");
+            return false;
+        }
+
+        collected = true;
+
+        if (IsSpawned && IsServer)
+        {
+            NetworkObject.Despawn(true);
+        }
+        else
+        {
+            Destroy(gameObject);
+        }
+
+        return true;
+    }
+
+    [Rpc(
+        SendTo.Server,
+        InvokePermission = RpcInvokePermission.Everyone
+    )]
+    private void PickupRpc(
+        RpcParams rpcParams = default)
+    {
+        if (!IsServer || !IsSpawned || collected)
+            return;
+
+        ulong clientId =
+            rpcParams.Receive.SenderClientId;
+
+        if (!NetworkManager.ConnectedClients.TryGetValue(
+            clientId, out var client))
+            return;
+
+        if (client.PlayerObject == null)
+            return;
+
+        TryCollect(client.PlayerObject.gameObject);
+    }
+}
