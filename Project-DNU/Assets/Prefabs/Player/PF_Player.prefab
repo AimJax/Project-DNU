@@ -143,6 +143,8 @@ MonoBehaviour:
   rotationSpeed: 12
   jumpHeight: 1.2
   gravity: -20
+  fallGracePeriod: 0.25
+  minimumFallDistance: 0.6
   hardLandingThreshold: 10
   hardLandingRecoveryDuration: 1.05
 --- !u!114 &3972533443096780335
