@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Unity.Netcode;
@@ -16,6 +15,8 @@ public sealed class CombatDamageTester : MonoBehaviour
     [SerializeField]
     private LayerMask hurtboxMask;
 
+    [SerializeField] private Camera diagnosticCamera;
+    private readonly RaycastHit[] hitBuffer = new RaycastHit[128];
     private bool targetingMode;
     private CursorLockMode previousLockMode;
     private bool previousCursorVisibility;
@@ -26,6 +27,12 @@ public sealed class CombatDamageTester : MonoBehaviour
 
     private void Update()
     {
+        if (!Application.isEditor && !Debug.isDebugBuild)
+        {
+            enabled = false;
+            return;
+        }
+
         if (Keyboard.current == null)
             return;
 
@@ -51,8 +58,7 @@ public sealed class CombatDamageTester : MonoBehaviour
         {
             UpdateTargetPreview();
 
-            if (Mouse.current != null &&
-                Mouse.current.leftButton.wasPressedThisFrame)
+            if (Keyboard.current.f6Key.wasPressedThisFrame)
             {
                 TestDamage();
             }
@@ -140,7 +146,7 @@ public sealed class CombatDamageTester : MonoBehaviour
         ray = default;
         selectedHit = default;
 
-        Camera activeCamera = Camera.main;
+        Camera activeCamera = diagnosticCamera != null ? diagnosticCamera : Camera.main;
 
         if (activeCamera == null)
             return false;
@@ -163,18 +169,23 @@ public sealed class CombatDamageTester : MonoBehaviour
 
         Physics.SyncTransforms();
 
-        RaycastHit[] hits = Physics.RaycastAll(
-            ray,
-            testRange,
-            hurtboxMask,
-            QueryTriggerInteraction.Collide);
-
-        Array.Sort(
-            hits,
-            (a, b) => a.distance.CompareTo(b.distance));
-
-        foreach (RaycastHit hit in hits)
+        int count = Physics.RaycastNonAlloc(ray, hitBuffer, testRange,
+            hurtboxMask, QueryTriggerInteraction.Collide);
+        // A full buffer may omit nearer hits; preserve correctness on overflow.
+        RaycastHit[] hits = hitBuffer;
+        if (count == hitBuffer.Length)
         {
+            hits = Physics.RaycastAll(ray, testRange, hurtboxMask,
+                QueryTriggerInteraction.Collide);
+            count = hits.Length;
+        }
+
+        float nearest = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = hits[i];
+            if (hit.distance >= nearest)
+                continue;
             CombatHurtbox candidate =
                 hit.collider.GetComponent<CombatHurtbox>();
 
@@ -196,11 +207,10 @@ public sealed class CombatDamageTester : MonoBehaviour
 
             hurtbox = candidate;
             selectedHit = hit;
-
-            return true;
+            nearest = hit.distance;
         }
 
-        return false;
+        return hurtbox != null;
     }
 
     private void UpdateTargetPreview()
@@ -326,6 +336,9 @@ public sealed class CombatDamageTester : MonoBehaviour
 
     private void OnGUI()
     {
+        if (!Application.isEditor && !Debug.isDebugBuild)
+            return;
+
         if (!targetingMode)
         {
             float centerX = Screen.width * 0.5f;
@@ -349,10 +362,7 @@ public sealed class CombatDamageTester : MonoBehaviour
 
         GUILayout.Label("F5 - Toggle precise targeting");
 
-        GUILayout.Label(
-            targetingMode
-                ? "Left Click - Apply test damage"
-                : "F6 - Apply test damage");
+        GUILayout.Label("F6 - Apply test damage");
 
         GUILayout.Label("F7 - Restore health / revive");
 
