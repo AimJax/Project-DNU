@@ -40,6 +40,18 @@ public class PlayerOwnership : NetworkBehaviour
         SetLocalControl(false);
     }
 
+    public override void OnGainedOwnership()
+    {
+        base.OnGainedOwnership();
+        SetLocalControl(true);
+    }
+
+    public override void OnLostOwnership()
+    {
+        SetLocalControl(false);
+        base.OnLostOwnership();
+    }
+
     public void InitializeOfflinePlayer(
         bool enableAudioListener = true)
     {
