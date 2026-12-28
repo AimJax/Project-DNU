@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Unity.Netcode;
@@ -20,6 +21,18 @@ public sealed class PlayerCombat : NetworkBehaviour
     private Phase offlinePhase;
     private Phase Current => IsSpawned ? (Phase)networkPhase.Value : offlinePhase;
     [SerializeField, Min(1f)] private float combatInactivityTimeout = 15f;
+    [Header("Weapon Hit Detection")]
+    [SerializeField, Min(0.001f)] private float bladeRadius = 0.025f;
+    [SerializeField] private bool overrideBladeSegment;
+    [SerializeField] private Vector3 bladeBaseLocal, bladeTipLocal;
+    private bool bladeReady, previousBladeValid;
+    private Vector3 previousBladeBase, previousBladeTip;
+    private float previousBladeFrame;
+    private int previousBladePhase = -1;
+    private int hurtboxMask;
+    private readonly Collider[] bladeHits = new Collider[64];
+    private readonly HashSet<Transform> swingTargets = new HashSet<Transform>();
+    private readonly Dictionary<Transform, CombatHurtbox> sampleTargets = new Dictionary<Transform, CombatHurtbox>();
     private float remaining;
     private float phaseDuration;
     private byte queuedAttack;
@@ -110,6 +123,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             handlingLayer = animator.GetLayerIndex("Weapon Handling");
         }
+        hurtboxMask = LayerMask.GetMask("Hurtbox");
+        bladeReady = ConfigureBlade();
         if (animator != null && animator.isHuman && sword != null && handSocket != null)
         {
             Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
@@ -131,7 +146,10 @@ public sealed class PlayerCombat : NetworkBehaviour
         presented = -1;
         inputReady = false;
         if (IsServer)
+        {
+            if (animator != null) animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             SetPhase(Phase.Stowed);
+        }
     }
 
     public override void OnNetworkDespawn()
@@ -140,6 +158,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         presented = -1;
         inputReady = false;
         charging = false;
+        ResetBladeSweep();
     }
 
     private bool Offline => !IsSpawned &&
@@ -184,6 +203,152 @@ public sealed class PlayerCombat : NetworkBehaviour
             default: inHand = true; break;
         }
         AttachSword(inHand ? handSocket : hipSeat);
+        if (Offline || (IsSpawned && IsServer))
+            EvaluateBlade(inHand);
+    }
+
+    private bool ConfigureBlade()
+    {
+        if (sword == null || hurtboxMask == 0)
+        {
+            Debug.LogWarning("[Combat] Missing sword or Hurtbox layer.", this);
+            return false;
+        }
+        if (overrideBladeSegment)
+            return (bladeTipLocal - bladeBaseLocal).sqrMagnitude > 0.0001f;
+
+        // Fit the segment in sword-local coordinates, not world AABB coordinates.
+        MeshFilter[] meshes = sword.GetComponentsInChildren<MeshFilter>(true);
+        bool namedBlade = false;
+        foreach (MeshFilter mesh in meshes)
+            if (mesh.sharedMesh != null && (mesh.name.ToLowerInvariant().Contains("blade") ||
+                mesh.sharedMesh.name.ToLowerInvariant().Contains("blade"))) namedBlade = true;
+        Bounds bounds = default;
+        bool found = false;
+        foreach (MeshFilter mesh in meshes)
+        {
+            if (mesh.sharedMesh == null) continue;
+            if (namedBlade && !mesh.name.ToLowerInvariant().Contains("blade") &&
+                !mesh.sharedMesh.name.ToLowerInvariant().Contains("blade")) continue;
+            Bounds local = mesh.sharedMesh.bounds;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = local.center + Vector3.Scale(local.extents,
+                    new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                Vector3 point = sword.InverseTransformPoint(mesh.transform.TransformPoint(corner));
+                if (!found) { bounds = new Bounds(point, Vector3.zero); found = true; }
+                else bounds.Encapsulate(point);
+            }
+        }
+        if (!found) { Debug.LogWarning("[Combat] No sword mesh for blade calibration.", this); return false; }
+        int axis = bounds.size.y > bounds.size.x ? 1 : 0;
+        if (bounds.size.z > bounds.size[axis]) axis = 2;
+        Vector3 a = bounds.center, b = bounds.center;
+        a[axis] = bounds.min[axis]; b[axis] = bounds.max[axis];
+        // Sword origin is the calibrated grip; the farther endpoint is the tip.
+        if (a.sqrMagnitude > b.sqrMagnitude) { Vector3 temp = a; a = b; b = temp; }
+        bladeBaseLocal = namedBlade ? a : Vector3.Lerp(a, b, 0.25f);
+        bladeTipLocal = b;
+        return (bladeTipLocal - bladeBaseLocal).sqrMagnitude > 0.0001f;
+    }
+
+    private void ResetBladeSweep()
+    {
+        previousBladeValid = false;
+        previousBladePhase = -1;
+        swingTargets.Clear();
+    }
+
+    private bool GetHitWindow(out float start, out float end, out float damage)
+    {
+        switch (Current)
+        {
+            case Phase.Light: start = 10; end = 15; damage = 20; return true;
+            case Phase.Light2: start = 6; end = 11; damage = 20; return true;
+            case Phase.Light3: start = 10; end = 16; damage = 30; return true;
+            case Phase.Heavy:
+            case Phase.HeavyRepeat: start = 35; end = 41; damage = 45; return true;
+            default: start = end = damage = 0; return false;
+        }
+    }
+
+    private void EvaluateBlade(bool inHand)
+    {
+        if (!bladeReady || !inHand || (health != null && health.IsDead) ||
+            !GetHitWindow(out float start, out float end, out float damage))
+        {
+            previousBladeValid = false;
+            return;
+        }
+        Vector3 a = sword.TransformPoint(bladeBaseLocal);
+        Vector3 b = sword.TransformPoint(bladeTipLocal);
+        float frame = PhaseFrame;
+        bool same = previousBladeValid && previousBladePhase == (int)Current && frame >= previousBladeFrame;
+        if (same && frame > previousBladeFrame && previousBladeFrame < end && frame >= start)
+        {
+            float from = Mathf.Clamp01((start - previousBladeFrame) / (frame - previousBladeFrame));
+            float to = Mathf.Clamp01((end - previousBladeFrame) / (frame - previousBladeFrame));
+            Vector3 a0 = Vector3.Lerp(previousBladeBase, a, from);
+            Vector3 b0 = Vector3.Lerp(previousBladeTip, b, from);
+            Vector3 a1 = Vector3.Lerp(previousBladeBase, a, to);
+            Vector3 b1 = Vector3.Lerp(previousBladeTip, b, to);
+            float travel = Mathf.Max(Vector3.Distance(a0, a1), Vector3.Distance(b0, b1));
+            // Reject discontinuous teleports instead of sweeping across the map.
+            if (travel <= 4f)
+            {
+                Physics.SyncTransforms();
+                int steps = Mathf.Clamp(Mathf.CeilToInt(travel / Mathf.Max(0.005f, bladeRadius)), 1, 256);
+                for (int i = 0; i <= steps; i++)
+                {
+                    float t = (float)i / steps;
+                    SampleBlade(Vector3.Lerp(a0, a1, t), Vector3.Lerp(b0, b1, t), damage);
+                }
+            }
+        }
+        else if (frame >= start && frame < end)
+        {
+            Physics.SyncTransforms();
+            SampleBlade(a, b, damage);
+        }
+        previousBladeBase = a;
+        previousBladeTip = b;
+        previousBladeFrame = frame;
+        previousBladePhase = (int)Current;
+        previousBladeValid = true;
+    }
+
+    private void SampleBlade(Vector3 a, Vector3 b, float damage)
+    {
+        int count = Physics.OverlapCapsuleNonAlloc(a, b, bladeRadius, bladeHits, hurtboxMask, QueryTriggerInteraction.Collide);
+        Collider[] hits = bladeHits;
+        if (count == bladeHits.Length)
+        {
+            hits = Physics.OverlapCapsule(a, b, bladeRadius, hurtboxMask, QueryTriggerInteraction.Collide);
+            count = hits.Length;
+        }
+        sampleTargets.Clear();
+        for (int i = 0; i < count; i++)
+        {
+            CombatHurtbox box = hits[i].GetComponent<CombatHurtbox>();
+            if (box == null || !box.isActiveAndEnabled || box.DamageMultiplier <= 0f) continue;
+            Transform target = box.CharacterRoot;
+            if (target == null || target == transform || target.IsChildOf(transform) ||
+                transform.IsChildOf(target) || swingTargets.Contains(target)) continue;
+            // Stable region selection for simultaneous overlaps: highest multiplier, then enum order.
+            if (!sampleTargets.TryGetValue(target, out CombatHurtbox prior) ||
+                box.DamageMultiplier > prior.DamageMultiplier ||
+                (box.DamageMultiplier == prior.DamageMultiplier && (int)box.BodyRegion < (int)prior.BodyRegion))
+                sampleTargets[target] = box;
+        }
+        foreach (var entry in sampleTargets)
+        {
+            if (CombatDamageResolver.TryResolveHit(entry.Value, transform, damage, out float applied))
+            {
+                swingTargets.Add(entry.Key);
+                if (Debug.isDebugBuild || Application.isEditor)
+                    Debug.Log($"[Sword Hit] {entry.Key.name}: {entry.Value.BodyRegion}, {applied:F2} damage", this);
+            }
+        }
     }
 
     private bool ReachedTransfer(int state, float threshold)
@@ -323,6 +488,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void SetPhase(Phase phase)
     {
+        ResetBladeSweep();
         if (IsSpawned)
             networkPhase.Value = (byte)phase;
         else
