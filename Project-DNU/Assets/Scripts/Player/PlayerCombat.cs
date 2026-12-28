@@ -295,26 +295,28 @@ public sealed class PlayerCombat : NetworkBehaviour
         swingTargets.Clear();
     }
 
-    private bool WideWindowExperiment => Application.isEditor || Debug.isDebugBuild;
+    private bool animationStrikeActive;
+    private int expectedAttackState;
     private int diagnosticOutsideHits, diagnosticBlocked;
     private float diagnosticAnimatorFrame;
-    private bool DiagnosticWindowActive => WideWindowExperiment ? GetHitWindow(out _, out _, out _) : AttackActive;
+    private bool DiagnosticWindowActive => animationStrikeActive;
 
     private bool GetHitWindow(out float start, out float end, out float damage)
     {
         switch (Current)
         {
-            case Phase.Light: start = WideWindowExperiment ? 0 : 10; end = WideWindowExperiment ? float.PositiveInfinity : 15; damage = 20; return true;
-            case Phase.Light2: start = WideWindowExperiment ? 0 : 6; end = WideWindowExperiment ? float.PositiveInfinity : 11; damage = 20; return true;
-            case Phase.Light3: start = WideWindowExperiment ? 0 : 10; end = WideWindowExperiment ? float.PositiveInfinity : 16; damage = 30; return true;
+            case Phase.Light: start = 10; end = 15; damage = 20; return true;
+            case Phase.Light2: start = 6; end = 11; damage = 20; return true;
+            case Phase.Light3: start = 10; end = 16; damage = 30; return true;
             case Phase.Heavy:
-            case Phase.HeavyRepeat: start = WideWindowExperiment ? 0 : 35; end = WideWindowExperiment ? float.PositiveInfinity : 41; damage = 45; return true;
+            case Phase.HeavyRepeat: start = 35; end = 41; damage = 45; return true;
             default: start = end = damage = 0; return false;
         }
     }
 
     private void EvaluateBlade(bool inHand)
     {
+        animationStrikeActive = false;
         if (!bladeReady || !inHand || (health != null && health.IsDead) ||
             !GetHitWindow(out float start, out float end, out float damage))
         {
@@ -325,12 +327,15 @@ public sealed class PlayerCombat : NetworkBehaviour
         Vector3 b = sword.TransformPoint(bladeTipLocal);
         Vector3 grip = sword.position;
         Quaternion rotation = sword.rotation;
-        float frame = PhaseFrame;
-        if (animator != null)
+        AnimatorStateInfo state = animator.IsInTransition(0) ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0);
+        if (state.fullPathHash != expectedAttackState || expectedAttackState == 0)
         {
-            AnimatorStateInfo state = animator.IsInTransition(0) ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0);
-            diagnosticAnimatorFrame = state.normalizedTime * state.length * 30f;
+            previousBladeValid = false;
+            return;
         }
+        float frame = state.normalizedTime * state.length * 30f;
+        diagnosticAnimatorFrame = frame;
+        animationStrikeActive = frame >= start && frame < end;
         bool same = previousBladeValid && previousBladePhase == (int)Current && frame >= previousBladeFrame;
         if (same && frame > previousBladeFrame && previousBladeFrame < end && frame >= start)
         {
@@ -355,7 +360,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 }
             }
         }
-        else if (frame >= start && frame < end)
+        else if (animationStrikeActive)
         {
             Physics.SyncTransforms();
             SampleBlade(a, b, damage, grip);
@@ -481,12 +486,12 @@ public sealed class PlayerCombat : NetworkBehaviour
         bool remote = IsSpawned && !IsServer;
         bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
         GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), 235), GUI.skin.box);
-        GUILayout.Label("DNU — FULL ATTACK WINDOW EXPERIMENT");
+        GUILayout.Label("DNU — ANIMATION STRIKE DIAGNOSTICS");
         GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {(remote ? remoteBladeReady : bladeReady)} | Mask: {hurtboxMask}");
         GUILayout.Label($"Phase: {Current} | Frame: {(remote ? remoteDiagnosticFrame : PhaseFrame):F1} | Active: {active}");
         GUILayout.Label($"Samples: {diagnosticSamples} | Overlaps: {diagnosticOverlaps} | Hits: {diagnosticHits} | Rejected: {diagnosticRejected}");
         GUILayout.Label($"Sword: {(sword != null ? sword.name : "Missing")} | Hand: {(sword != null && sword.parent == handSocket)} | Seat: {hipSeat != null}");
-        GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Outside original window hits: {diagnosticOutsideHits}");
+        GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Timer mismatch hits: {diagnosticOutsideHits}");
         GUILayout.Label($"Obstruction rejects: {diagnosticBlocked}");
         GUILayout.Label(diagnosticLast);
         GUILayout.EndArea();
@@ -507,6 +512,21 @@ public sealed class PlayerCombat : NetworkBehaviour
                 DrawDiagnosticLine(cam, a + x, a + y, color);
                 DrawDiagnosticLine(cam, b + x, b + y, color);
                 if (i % 3 == 0) DrawDiagnosticLine(cam, a + x, b + x, color);
+            }
+        }
+        foreach (CombatHurtbox box in FindObjectsByType<CombatHurtbox>())
+        {
+            if (box.CharacterRoot == transform || box.HurtboxCollider == null || !box.HurtboxCollider.enabled) continue;
+            Bounds bounds = box.HurtboxCollider.bounds;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 a = bounds.center + Vector3.Scale(bounds.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    if ((i & (1 << axis)) != 0) continue;
+                    Vector3 b = a; b[axis] += bounds.size[axis];
+                    DrawDiagnosticLine(cam, a, b, Color.cyan);
+                }
             }
         }
         foreach (CombatHealth target in FindObjectsByType<CombatHealth>())
@@ -903,8 +923,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         else if (Current == Phase.Ready)
             blend = 0.14f;
         int target = Animator.StringToHash(state);
+        expectedAttackState = light || heavy ? target : 0;
         if (IsLocomotionState(target))
             BlendLocomotion(target, blend);
+        else if (heavy && (previous == Phase.Heavy || previous == Phase.HeavyRepeat))
+            animator.Play(target, 0, 0f);
         else
             animator.CrossFadeInFixedTime(target, blend, 0, 0f);
     }
