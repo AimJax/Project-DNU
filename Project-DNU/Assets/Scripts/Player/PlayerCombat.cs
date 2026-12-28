@@ -26,6 +26,11 @@ public sealed class PlayerCombat : NetworkBehaviour
     [SerializeField] private bool overrideBladeSegment;
     [SerializeField] private Vector3 bladeBaseLocal, bladeTipLocal;
     private bool bladeReady, previousBladeValid;
+    private int diagnosticSamples, diagnosticOverlaps, diagnosticHits, diagnosticRejected;
+    private string diagnosticLast = "No hit yet";
+    private float diagnosticDamageTime;
+    private Vector3 diagnosticDamagePoint;
+    private float diagnosticDamage;
     private Vector3 previousBladeBase, previousBladeTip;
     private float previousBladeFrame;
     private int previousBladePhase = -1;
@@ -205,6 +210,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         AttachSword(inHand ? handSocket : hipSeat);
         if (Offline || (IsSpawned && IsServer))
             EvaluateBlade(inHand);
+        if ((Application.isEditor || Debug.isDebugBuild) && bladeReady)
+        {
+            Vector3 a = sword.TransformPoint(bladeBaseLocal), b = sword.TransformPoint(bladeTipLocal);
+            Debug.DrawLine(a, b, AttackActive ? Color.red : Color.green);
+        }
     }
 
     private bool ConfigureBlade()
@@ -319,6 +329,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void SampleBlade(Vector3 a, Vector3 b, float damage)
     {
+        diagnosticSamples++;
         int count = Physics.OverlapCapsuleNonAlloc(a, b, bladeRadius, bladeHits, hurtboxMask, QueryTriggerInteraction.Collide);
         Collider[] hits = bladeHits;
         if (count == bladeHits.Length)
@@ -326,6 +337,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             hits = Physics.OverlapCapsule(a, b, bladeRadius, hurtboxMask, QueryTriggerInteraction.Collide);
             count = hits.Length;
         }
+        diagnosticOverlaps += count;
         sampleTargets.Clear();
         for (int i = 0; i < count; i++)
         {
@@ -345,10 +357,86 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (CombatDamageResolver.TryResolveHit(entry.Value, transform, damage, out float applied))
             {
                 swingTargets.Add(entry.Key);
+                diagnosticHits++;
+                diagnosticLast = $"{entry.Key.name}: {entry.Value.BodyRegion}, {applied:F2} damage";
+                diagnosticDamage = applied;
+                diagnosticDamageTime = Time.unscaledTime;
+                diagnosticDamagePoint = entry.Value.transform.position;
                 if (Debug.isDebugBuild || Application.isEditor)
                     Debug.Log($"[Sword Hit] {entry.Key.name}: {entry.Value.BodyRegion}, {applied:F2} damage", this);
             }
+            else { diagnosticRejected++; diagnosticLast = $"Resolver rejected {entry.Key.name}"; }
         }
+    }
+
+    private void OnGUI()
+    {
+        if ((!Application.isEditor && !Debug.isDebugBuild) || !(Offline || (IsSpawned && IsOwner))) return;
+        Camera cam = input != null ? input.camera : null;
+        if (cam == null) cam = Camera.main;
+        if (cam == null) return;
+        GUILayout.BeginArea(new Rect(cam.pixelRect.x + 12, Screen.height - cam.pixelRect.yMax + 12, 420, 185), GUI.skin.box);
+        GUILayout.Label("DNU — SWORD DIAGNOSTICS");
+        GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {bladeReady} | Mask: {hurtboxMask}");
+        GUILayout.Label($"Phase: {Current} | Frame: {PhaseFrame:F1} | Active: {AttackActive}");
+        GUILayout.Label($"Samples: {diagnosticSamples} | Overlaps: {diagnosticOverlaps} | Hits: {diagnosticHits} | Rejected: {diagnosticRejected}");
+        GUILayout.Label($"Sword: {(sword != null ? sword.name : "Missing")} | Hand: {(sword != null && sword.parent == handSocket)} | Seat: {hipSeat != null}");
+        GUILayout.Label(diagnosticLast);
+        GUILayout.EndArea();
+        if (bladeReady && sword != null)
+        {
+            Vector3 a = sword.TransformPoint(bladeBaseLocal), b = sword.TransformPoint(bladeTipLocal);
+            Vector3 axis = (b - a).normalized;
+            Vector3 u = Vector3.Cross(axis, Vector3.up).normalized;
+            if (u.sqrMagnitude < 0.01f) u = Vector3.Cross(axis, Vector3.right).normalized;
+            Vector3 v = Vector3.Cross(axis, u);
+            Color color = AttackActive ? Color.red : Color.green;
+            DrawDiagnosticLine(cam, a, b, color);
+            for (int i = 0; i < 12; i++)
+            {
+                float t = i * Mathf.PI * 2f / 12f, n = (i + 1) * Mathf.PI * 2f / 12f;
+                Vector3 x = (u * Mathf.Cos(t) + v * Mathf.Sin(t)) * bladeRadius;
+                Vector3 y = (u * Mathf.Cos(n) + v * Mathf.Sin(n)) * bladeRadius;
+                DrawDiagnosticLine(cam, a + x, a + y, color);
+                DrawDiagnosticLine(cam, b + x, b + y, color);
+                if (i % 3 == 0) DrawDiagnosticLine(cam, a + x, b + x, color);
+            }
+        }
+        foreach (CombatHealth target in FindObjectsByType<CombatHealth>())
+        {
+            if (target == health) continue;
+            Vector3 screen = cam.WorldToScreenPoint(target.transform.position + Vector3.up * 1.5f);
+            if (screen.z <= 0 || !cam.pixelRect.Contains(new Vector2(screen.x, screen.y))) continue;
+            float y = Screen.height - screen.y;
+            GUI.Box(new Rect(screen.x - 65, y - 23, 130, 23), $"{target.CurrentHealth:F1} / {target.MaxHealth:F0}");
+            Color old = GUI.color;
+            GUI.color = Color.red;
+            GUI.DrawTexture(new Rect(screen.x - 60, y, 120, 7), Texture2D.whiteTexture);
+            GUI.color = Color.green;
+            GUI.DrawTexture(new Rect(screen.x - 60, y, 120 * target.NormalizedHealth, 7), Texture2D.whiteTexture);
+            GUI.color = old;
+        }
+        float age = Time.unscaledTime - diagnosticDamageTime;
+        if (diagnosticDamage > 0 && age < 1.2f)
+        {
+            Vector3 screen = cam.WorldToScreenPoint(diagnosticDamagePoint + Vector3.up * age * 0.5f);
+            if (screen.z > 0) GUI.Label(new Rect(screen.x - 30, Screen.height - screen.y, 100, 30), $"-{diagnosticDamage:F1}");
+        }
+    }
+
+    private static void DrawDiagnosticLine(Camera cam, Vector3 a, Vector3 b, Color color)
+    {
+        Vector3 x = cam.WorldToScreenPoint(a), y = cam.WorldToScreenPoint(b);
+        if (x.z <= 0 || y.z <= 0) return;
+        Vector2 start = new Vector2(x.x, Screen.height - x.y), end = new Vector2(y.x, Screen.height - y.y);
+        Vector2 delta = end - start;
+        Matrix4x4 oldMatrix = GUI.matrix;
+        Color oldColor = GUI.color;
+        GUI.color = color;
+        GUIUtility.RotateAroundPivot(Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg, start);
+        GUI.DrawTexture(new Rect(start.x, start.y, delta.magnitude, 2), Texture2D.whiteTexture);
+        GUI.matrix = oldMatrix;
+        GUI.color = oldColor;
     }
 
     private bool ReachedTransfer(int state, float threshold)
