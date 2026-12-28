@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Unity.Netcode;
@@ -15,7 +16,13 @@ public sealed class CombatDamageTester : MonoBehaviour
     [SerializeField]
     private LayerMask hurtboxMask;
 
+    private bool targetingMode;
+    private CursorLockMode previousLockMode;
+    private bool previousCursorVisibility;
+
     private string lastResult = "No hit recorded.";
+    private string hoveredTarget = "None";
+    private string hoveredRegion = "None";
 
     private void Update()
     {
@@ -28,55 +35,223 @@ public sealed class CombatDamageTester : MonoBehaviour
             manager.IsListening &&
             !manager.IsServer)
         {
+            ExitTargetingMode();
             return;
         }
 
-        if (Keyboard.current.f6Key.wasPressedThisFrame)
+        if (Keyboard.current.f5Key.wasPressedThisFrame)
+        {
+            if (targetingMode)
+                ExitTargetingMode();
+            else
+                EnterTargetingMode();
+        }
+
+        if (targetingMode)
+        {
+            UpdateTargetPreview();
+
+            if (Mouse.current != null &&
+                Mouse.current.leftButton.wasPressedThisFrame)
+            {
+                TestDamage();
+            }
+        }
+        else if (Keyboard.current.f6Key.wasPressedThisFrame)
+        {
             TestDamage();
+        }
 
         if (Keyboard.current.f7Key.wasPressedThisFrame)
             RestoreHealth();
     }
 
-    private void TestDamage()
+    private void LateUpdate()
     {
+        if (!targetingMode)
+            return;
+
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    private void EnterTargetingMode()
+    {
+        previousLockMode = Cursor.lockState;
+        previousCursorVisibility = Cursor.visible;
+
+        targetingMode = true;
+
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    private void ExitTargetingMode()
+    {
+        if (!targetingMode)
+            return;
+
+        targetingMode = false;
+
+        Cursor.lockState = previousLockMode;
+        Cursor.visible = previousCursorVisibility;
+
+        hoveredTarget = "None";
+        hoveredRegion = "None";
+    }
+
+    private void OnDisable()
+    {
+        ExitTargetingMode();
+    }
+
+    private Transform FindLocalPlayer(Camera activeCamera)
+    {
+        NetworkManager manager = NetworkManager.Singleton;
+
+        if (manager != null &&
+            manager.IsListening &&
+            manager.LocalClient != null &&
+            manager.LocalClient.PlayerObject != null)
+        {
+            return manager.LocalClient.PlayerObject.transform;
+        }
+
+        if (activeCamera != null)
+        {
+            CombatHealth cameraOwner =
+                activeCamera.GetComponentInParent<CombatHealth>();
+
+            if (cameraOwner != null)
+                return cameraOwner.transform;
+        }
+
+        return null;
+    }
+
+    private bool TryFindTarget(
+        out CombatHurtbox hurtbox,
+        out Transform attackerRoot,
+        out Ray ray,
+        out RaycastHit selectedHit)
+    {
+        hurtbox = null;
+        attackerRoot = null;
+        ray = default;
+        selectedHit = default;
+
         Camera activeCamera = Camera.main;
 
         if (activeCamera == null)
-        {
-            Report("No active Main Camera found.");
-            return;
-        }
+            return false;
 
-        Ray ray = activeCamera.ViewportPointToRay(
-            new Vector3(0.5f, 0.5f, 0f));
+        attackerRoot = FindLocalPlayer(activeCamera);
+
+        if (attackerRoot == null)
+            return false;
+
+        if (targetingMode && Mouse.current != null)
+        {
+            ray = activeCamera.ScreenPointToRay(
+                Mouse.current.position.ReadValue());
+        }
+        else
+        {
+            ray = activeCamera.ViewportPointToRay(
+                new Vector3(0.5f, 0.5f, 0f));
+        }
 
         Physics.SyncTransforms();
 
-        if (!Physics.Raycast(
+        RaycastHit[] hits = Physics.RaycastAll(
             ray,
-            out RaycastHit hit,
             testRange,
             hurtboxMask,
-            QueryTriggerInteraction.Collide))
+            QueryTriggerInteraction.Collide);
+
+        Array.Sort(
+            hits,
+            (a, b) => a.distance.CompareTo(b.distance));
+
+        foreach (RaycastHit hit in hits)
         {
-            Report("Miss: no anatomical hurtbox detected.");
-            return;
+            CombatHurtbox candidate =
+                hit.collider.GetComponent<CombatHurtbox>();
+
+            if (candidate == null ||
+                !candidate.isActiveAndEnabled ||
+                candidate.CharacterRoot == null)
+            {
+                continue;
+            }
+
+            Transform targetRoot = candidate.CharacterRoot;
+
+            if (targetRoot == attackerRoot ||
+                targetRoot.IsChildOf(attackerRoot) ||
+                attackerRoot.IsChildOf(targetRoot))
+            {
+                continue;
+            }
+
+            hurtbox = candidate;
+            selectedHit = hit;
+
+            return true;
         }
 
-        CombatHurtbox hurtbox =
-            hit.collider.GetComponent<CombatHurtbox>();
+        return false;
+    }
 
-        if (hurtbox == null)
+    private void UpdateTargetPreview()
+    {
+        if (TryFindTarget(
+            out CombatHurtbox hurtbox,
+            out _,
+            out Ray ray,
+            out RaycastHit hit))
         {
-            Report("Collider has no CombatHurtbox component.");
+            hoveredTarget = hurtbox.CharacterRoot.name;
+            hoveredRegion = hurtbox.BodyRegion.ToString();
+
+            Debug.DrawLine(
+                ray.origin,
+                hit.point,
+                Color.green);
+        }
+        else
+        {
+            hoveredTarget = "None";
+            hoveredRegion = "None";
+        }
+    }
+
+    private void TestDamage()
+    {
+        if (!TryFindTarget(
+            out CombatHurtbox hurtbox,
+            out Transform attackerRoot,
+            out Ray ray,
+            out RaycastHit hit))
+        {
+            if (attackerRoot == null)
+            {
+                Report("Local player or camera not found.");
+                return;
+            }
+
+            Debug.DrawRay(
+                ray.origin,
+                ray.direction * testRange,
+                Color.red,
+                2f);
+
+            Report("Miss: no valid target detected.");
             return;
         }
 
         CombatHealth health =
-            hurtbox.CharacterRoot != null
-                ? hurtbox.CharacterRoot.GetComponent<CombatHealth>()
-                : null;
+            hurtbox.CharacterRoot.GetComponent<CombatHealth>();
 
         if (health == null)
         {
@@ -88,18 +263,29 @@ public sealed class CombatDamageTester : MonoBehaviour
 
         bool success = CombatDamageResolver.TryResolveHit(
             hurtbox,
-            null,
+            attackerRoot,
             testDamage,
             out float appliedDamage);
+
+        Debug.DrawLine(
+            ray.origin,
+            hit.point,
+            success ? Color.green : Color.yellow,
+            2f);
 
         if (!success)
         {
             Report(
-                $"Hit rejected: {hurtbox.BodyRegion}");
+                $"Target: {hurtbox.CharacterRoot.name}\n" +
+                $"Hit rejected: {hurtbox.BodyRegion}\n" +
+                $"Health: {health.CurrentHealth:F2}\n" +
+                $"Dead: {health.IsDead}");
+
             return;
         }
 
         Report(
+            $"Target: {hurtbox.CharacterRoot.name}\n" +
             $"Region: {hurtbox.BodyRegion}\n" +
             $"Base Damage: {testDamage:F2}\n" +
             $"Multiplier: {hurtbox.DamageMultiplier:F2}x\n" +
@@ -112,8 +298,7 @@ public sealed class CombatDamageTester : MonoBehaviour
     private void RestoreHealth()
     {
         CombatHealth[] targets =
-            FindObjectsByType<CombatHealth>(
-                FindObjectsSortMode.None);
+            FindObjectsByType<CombatHealth>();
 
         int restored = 0;
 
@@ -141,26 +326,48 @@ public sealed class CombatDamageTester : MonoBehaviour
 
     private void OnGUI()
     {
-        float centerX = Screen.width * 0.5f;
-        float centerY = Screen.height * 0.5f;
+        if (!targetingMode)
+        {
+            float centerX = Screen.width * 0.5f;
+            float centerY = Screen.height * 0.5f;
 
-        GUI.DrawTexture(
-            new Rect(centerX - 6f, centerY - 1f, 12f, 2f),
-            Texture2D.whiteTexture);
+            GUI.DrawTexture(
+                new Rect(centerX - 6f, centerY - 1f, 12f, 2f),
+                Texture2D.whiteTexture);
 
-        GUI.DrawTexture(
-            new Rect(centerX - 1f, centerY - 6f, 2f, 12f),
-            Texture2D.whiteTexture);
+            GUI.DrawTexture(
+                new Rect(centerX - 1f, centerY - 6f, 2f, 12f),
+                Texture2D.whiteTexture);
+        }
 
         GUILayout.BeginArea(
-            new Rect(15f, 15f, 360f, 240f),
+            new Rect(15f, 15f, 390f, 330f),
             GUI.skin.box);
 
         GUILayout.Label("DNU - COMBAT DIAGNOSTICS");
         GUILayout.Space(8f);
 
-        GUILayout.Label("F6 - Apply test damage");
+        GUILayout.Label("F5 - Toggle precise targeting");
+
+        GUILayout.Label(
+            targetingMode
+                ? "Left Click - Apply test damage"
+                : "F6 - Apply test damage");
+
         GUILayout.Label("F7 - Restore health / revive");
+
+        GUILayout.Space(8f);
+
+        GUILayout.Label(
+            targetingMode
+                ? "Mode: Mouse targeting"
+                : "Mode: Center crosshair");
+
+        if (targetingMode)
+        {
+            GUILayout.Label($"Hover target: {hoveredTarget}");
+            GUILayout.Label($"Hover region: {hoveredRegion}");
+        }
 
         GUILayout.Space(8f);
         GUILayout.Label(lastResult);
