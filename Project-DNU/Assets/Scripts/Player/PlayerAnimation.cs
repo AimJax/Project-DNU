@@ -141,6 +141,15 @@ public class PlayerAnimation : NetworkBehaviour
     {
         movement = GetComponent<PlayerMovement>();
 
+        // Movement owns the tuning; legacy serialized fields remain
+        // for compatibility with existing prefab data.
+        walkSpeed = movement.WalkSpeed;
+        jogSpeed = movement.JogSpeed;
+        sprintSpeed = movement.SprintSpeed;
+        crouchSpeed = movement.CrouchSpeed;
+        crouchHeight = movement.CrouchHeight;
+        hardLandingThreshold = movement.HardLandingThreshold;
+
         remoteController =
             GetComponent<CharacterController>();
 
