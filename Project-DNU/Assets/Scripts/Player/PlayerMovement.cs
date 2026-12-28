@@ -42,8 +42,6 @@ public class PlayerMovement : MonoBehaviour
 
     private void ResetLocomotionResponse()
     {
-        attackLookTracking = false;
-        attackLookVelocity = 0f;
         stopStartSpeed = 0f;
         stopElapsed = 0f;
         stopDuration = 0f;
@@ -198,6 +196,8 @@ public class PlayerMovement : MonoBehaviour
 
     private void OnDisable()
     {
+        attackLookTracking = false;
+        attackLookVelocity = 0f;
         ResetLocomotionResponse();
         gamepadSprinting = false;
         hardLandingRecoveryRemaining = 0f;
@@ -523,6 +523,8 @@ public class PlayerMovement : MonoBehaviour
             moveAction == null ||
             !controller.enabled)
         {
+            attackLookTracking = false;
+            attackLookVelocity = 0f;
             ResetLocomotionResponse();
             gamepadSprinting = false;
             HorizontalVelocity = Vector3.zero;
