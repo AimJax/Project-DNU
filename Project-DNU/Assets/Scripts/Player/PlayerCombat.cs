@@ -11,7 +11,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private enum Phase : byte
     {
         Stowed, Drawing, Relaxed, Stowing, QuickLight, QuickHeavy,
-        Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2, Ready
+        Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2, Ready, HeavyRepeat
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -22,19 +22,19 @@ public sealed class PlayerCombat : NetworkBehaviour
     [SerializeField, Min(1f)] private float combatInactivityTimeout = 15f;
     private float remaining;
     private float phaseDuration;
-    private bool comboQueued;
+    private byte queuedAttack;
+    private bool CanBufferAttack => Current == Phase.Light || Current == Phase.Light2 ||
+        Current == Phase.Light3 || (Current == Phase.Heavy || Current == Phase.HeavyRepeat) || Current == Phase.Recovery || Current == Phase.Recovery2;
     private float lungeDistance;
     private int motionPhase = -1;
     private float motionProgress;
     private float PhaseFrame => Mathf.Max(0f, (phaseDuration - remaining) * 30f);
-    private bool ComboWindow => (Current == Phase.Light && PhaseFrame >= 8f && PhaseFrame <= 19f) ||
-        (Current == Phase.Light2 && PhaseFrame >= 5f && PhaseFrame <= 15f);
     public bool AttackActive => (Current == Phase.Light && PhaseFrame >= 10f && PhaseFrame < 15f) ||
         (Current == Phase.Light2 && PhaseFrame >= 6f && PhaseFrame < 11f) ||
         (Current == Phase.Light3 && PhaseFrame >= 10f && PhaseFrame < 16f) ||
-        (Current == Phase.Heavy && PhaseFrame >= 35f && PhaseFrame < 41f);
+        ((Current == Phase.Heavy || Current == Phase.HeavyRepeat) && PhaseFrame >= 35f && PhaseFrame < 41f);
     public bool RecoveryCancelable => (Current == Phase.Recovery || Current == Phase.Recovery2) && PhaseFrame >= 8f ||
-        Current == Phase.Light3 && PhaseFrame >= 26f || Current == Phase.Heavy && PhaseFrame >= 55f;
+        Current == Phase.Light3 && PhaseFrame >= 26f || (Current == Phase.Heavy || Current == Phase.HeavyRepeat) && PhaseFrame >= 55f;
     private PlayerInput input;
     private PlayerMovement movement;
     private PlayerAnimation presentation;
@@ -75,7 +75,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         handlingFadeDuration = Mathf.Max(0.001f, duration);
     }
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed && Current != Phase.Ready;
-    public bool InCombat => Current == Phase.Ready || Current == Phase.Light || Current == Phase.Heavy ||
+    public bool InCombat => Current == Phase.Ready || Current == Phase.Light || (Current == Phase.Heavy || Current == Phase.HeavyRepeat) ||
         Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3;
 
     private void Awake()
@@ -230,37 +230,34 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         }
 
-        if (IsBusy)
+        if ((!IsBusy || CanBufferAttack) && CanStart())
         {
-            charging = false;
-            if (attack && !previousAttack && (Current == Phase.Light || Current == Phase.Light2))
-                Request(3);
-        }
-        else if (!CanStart())
-            charging = false;
-        else if (draw && !previousDraw)
-        {
-            charging = false;
-            Request(0);
+            if (!IsBusy && draw && !previousDraw)
+            {
+                charging = false;
+                Request(0);
+            }
+            else
+            {
+                if (attack && !previousAttack)
+                {
+                    charging = true;
+                    pressedAt = Time.unscaledTime;
+                }
+                if (charging && Time.unscaledTime - pressedAt >= heavyHoldSeconds)
+                {
+                    charging = false;
+                    Request(2);
+                }
+                else if (charging && !attack)
+                {
+                    charging = false;
+                    Request(1);
+                }
+            }
         }
         else
-        {
-            if (attack && !previousAttack)
-            {
-                charging = true;
-                pressedAt = Time.unscaledTime;
-            }
-            if (charging && Time.unscaledTime - pressedAt >= heavyHoldSeconds)
-            {
-                charging = false;
-                Request(2);
-            }
-            else if (charging && !attack)
-            {
-                charging = false;
-                Request(1);
-            }
-        }
+            charging = false;
 
         previousAttack = attack;
         previousDraw = draw;
@@ -282,13 +279,15 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void Accept(byte action)
     {
-        if (action == 3)
+        if (action > 2 || !CanStart())
+            return;
+        if (IsBusy)
         {
-            if (ComboWindow && CanStart()) comboQueued = true;
+            // One pending attack, first valid input wins. Authority owns execution.
+            if (CanBufferAttack && action != 0 && queuedAttack == 0)
+                queuedAttack = action;
             return;
         }
-        if (action > 2 || IsBusy || !CanStart())
-            return;
         if (action == 0)
             SetPhase(Current == Phase.Stowed ? Phase.Drawing : Phase.Stowing);
         else if (Current == Phase.Stowed)
@@ -304,7 +303,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         else
             offlinePhase = phase;
 
-        comboQueued = false;
+        queuedAttack = 0;
         switch (phase)
         {
             case Phase.Drawing:
@@ -314,7 +313,8 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Light: remaining = 19f / 30f; break;
             case Phase.Light2: remaining = 15f / 30f; break;
             case Phase.Light3: remaining = 39f / 30f; break;
-            case Phase.Heavy: remaining = 2.4f; break;
+            case Phase.Heavy:
+            case Phase.HeavyRepeat: remaining = 2.4f; break;
             case Phase.Recovery:
             case Phase.Recovery2: remaining = 0.7f; break;
             case Phase.ExitCombat: remaining = 0.6f; break;
@@ -340,6 +340,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (!IsBusy)
             return;
         remaining -= Time.deltaTime;
+        if (queuedAttack != 0 && TryExecuteQueuedAttack()) return;
         if (remaining > 0f)
             return;
         switch (Current)
@@ -348,14 +349,36 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Stowing: SetPhase(Phase.Stowed); break;
             case Phase.QuickLight: SetPhase(Phase.Light); break;
             case Phase.QuickHeavy: SetPhase(Phase.Heavy); break;
-            case Phase.Light: SetPhase(comboQueued ? Phase.Light2 : Phase.Recovery); break;
-            case Phase.Light2: SetPhase(comboQueued ? Phase.Light3 : Phase.Recovery2); break;
+            case Phase.Light: SetPhase(Phase.Recovery); break;
+            case Phase.Light2: SetPhase(Phase.Recovery2); break;
             case Phase.Light3:
             case Phase.Recovery2: SetPhase(Phase.Ready); break;
             case Phase.Heavy:
+                if (queuedAttack == 2 && CanStart()) SetPhase(Phase.HeavyRepeat);
+                else SetPhase(Phase.Ready);
+                break;
+            case Phase.HeavyRepeat:
+                if (queuedAttack == 2 && CanStart()) SetPhase(Phase.Heavy);
+                else SetPhase(Phase.Ready);
+                break;
             case Phase.Recovery: SetPhase(Phase.Ready); break;
             case Phase.ExitCombat: SetPhase(Phase.Relaxed); break;
         }
+    }
+
+    private bool TryExecuteQueuedAttack()
+    {
+        float frame = PhaseFrame;
+        bool open = Current == Phase.Light ? frame >= 18f :
+            Current == Phase.Light2 ? frame >= 14f : RecoveryCancelable;
+        if (!open) return false;
+        if (!CanStart()) { queuedAttack = 0; return false; }
+        Phase next = queuedAttack == 2 ? Phase.Heavy :
+            Current == Phase.Light || Current == Phase.Recovery ? Phase.Light2 :
+            Current == Phase.Light2 || Current == Phase.Recovery2 ? Phase.Light3 : Phase.Light;
+        if (Current == Phase.Heavy && next == Phase.Heavy) next = Phase.HeavyRepeat;
+        SetPhase(next);
+        return true;
     }
 
     // Called once by the locally controlled movement controller. No root motion.
@@ -373,6 +396,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Light: start = 8f; end = 15f; distance = 0.35f; break;
             case Phase.Light2: start = 5f; end = 11f; distance = 0.25f; break;
             case Phase.Light3: start = 8f; end = 16f; distance = 0.45f; break;
+            case Phase.HeavyRepeat:
             case Phase.Heavy: start = 30f; end = 41f; distance = 0.60f; break;
             default: return Vector3.zero;
         }
@@ -467,6 +491,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Light2: state = "Base Layer.ShortswordCombat.LightAttack02"; blend = 0.02f; break;
             case Phase.Light3: state = "Base Layer.ShortswordCombat.LightAttack03"; blend = 0.02f; break;
             case Phase.Recovery2: state = "Base Layer.ShortswordCombat.Recovery02"; blend = 0.0333f; break;
+            case Phase.HeavyRepeat:
             case Phase.Heavy: state = "Base Layer.ShortswordCombat.HeavyAttack01"; blend = 0.02f; break;
             case Phase.Recovery: state = "Base Layer.ShortswordCombat.Recovery01"; blend = 0.0333f; break;
             default: state = "Base Layer.ShortswordCombat.ExitCombat"; break;
