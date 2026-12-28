@@ -159,6 +159,7 @@ GameObject:
   - component: {fileID: 8535548156658470010}
   - component: {fileID: 5133450749814358954}
   - component: {fileID: -4099783636775002633}
+  - component: {fileID: 4588156446065765859}
   m_Layer: 3
   m_Name: PF_Player
   m_TagString: Untagged
@@ -344,7 +345,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 1641016319
+  GlobalObjectIdHash: 3173646786
   InScenePlacedSourceGlobalObjectIdHash: 0
   GhostObject: {fileID: 0}
   HasGhost: 0
@@ -463,6 +464,20 @@ MonoBehaviour:
   itemCatalog:
   - {fileID: 11400000, guid: 1604fda8e3cb82b44a98de5dacbe3f29, type: 2}
   items: []
+--- !u!114 &4588156446065765859
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1616471208814355239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0ba1b4dbbdd2641489d446fbc6b87b21, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CombatHealth
+  ShowTopMostFoldoutHeaderGroup: 1
+  maxHealth: 100
 --- !u!1 &2037324715735454167
 GameObject:
   m_ObjectHideFlags: 0
