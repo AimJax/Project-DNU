@@ -24,7 +24,9 @@ public sealed class AttackFootIK : MonoBehaviour
     private bool hasTargets;
     private bool releasing;
     private Quaternion captureHeading;
-    private float turnRelease = 1f;
+    private Vector3 leftLanding, rightLanding;
+    private Quaternion leftLandingRotation, rightLandingRotation;
+    private bool leftLocked, rightLocked;
     private readonly RaycastHit[] obstacleHits = new RaycastHit[32];
 
     public void Initialize(Animator source, Transform playerRoot, PlayerMovement playerMovement)
@@ -87,7 +89,7 @@ public sealed class AttackFootIK : MonoBehaviour
         float target = local && !movement.IsPhysicallyGrounded ? 0f : desiredWeight;
         Vector3 l = animator.GetIKPosition(AvatarIKGoal.LeftFoot);
         Vector3 r = animator.GetIKPosition(AvatarIKGoal.RightFoot);
-        if (phase >= 0 && target > 0.001f && (capturedPhase != phase || (!captured && turnRelease > 0.001f)))
+        if (phase >= 0 && target > 0.001f && (capturedPhase != phase || !captured))
         {
             // Reuse the last solved contacts across rapid attack changes.
             leftAnchor = captured && weight > 0.01f ? lastLeft : l;
@@ -98,7 +100,7 @@ public sealed class AttackFootIK : MonoBehaviour
             rightHeight = FootHeight(r);
             origin = root.position;
             captureHeading = root.rotation;
-            turnRelease = 1f;
+            leftLocked = rightLocked = false;
             stepDirection = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
             allowedDistance = stepDistance;
             CharacterController controller = root.GetComponent<CharacterController>();
@@ -117,24 +119,20 @@ public sealed class AttackFootIK : MonoBehaviour
                     allowedDistance = Mathf.Min(allowedDistance, Mathf.Max(0f, hit.distance - 0.02f));
                 }
             }
+            leftLanding = leftAnchor + stepDirection * allowedDistance;
+            rightLanding = rightAnchor + stepDirection * allowedDistance;
+            leftLandingRotation = leftRotation;
+            rightLandingRotation = rightRotation;
             captured = true;
             capturedPhase = phase;
             hasTargets = false;
-        }
-        // A large pivot cannot safely retain the old world-space stance.
-        // Release IK progressively instead of twisting planted knees or moving anchors backward.
-        if (captured)
-        {
-            float yaw = Quaternion.Angle(captureHeading, root.rotation);
-            turnRelease = Mathf.Min(turnRelease, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(15f, 55f, yaw)));
-            target *= turnRelease;
         }
         weight = Mathf.MoveTowards(weight, target, dt / (target > weight ? Mathf.Max(0.01f, engageTime) : 0.12f));
         if (!captured || weight <= 0.001f)
         {
             captured = false;
             hasTargets = false;
-            if (phase < 0) { capturedPhase = -1; turnRelease = 1f; }
+            if (phase < 0) capturedPhase = -1;
             pelvisOffset = 0f;
             animator.SetIKPositionWeight(AvatarIKGoal.LeftFoot, 0f);
             animator.SetIKPositionWeight(AvatarIKGoal.RightFoot, 0f);
@@ -164,10 +162,23 @@ public sealed class AttackFootIK : MonoBehaviour
         // Heavy retains its proven displacement-driven trajectory. Light attacks use fixed landing targets.
         bool heavy = stepDistance >= 0.59f;
         Vector3 stride = heavy ? travel : stepDirection * allowedDistance;
-        Vector3 lt = leftAnchor + stride * lp;
-        Vector3 rt = rightAnchor + stride * rp;
+        float yaw = Quaternion.Angle(captureHeading, root.rotation);
+        // Keep each contact's own destination. Only the airborne or not-yet-started
+        // foot can steer; after the landing lock it cannot chase camera movement.
+        Quaternion headingDelta = root.rotation * Quaternion.Inverse(captureHeading);
+        Vector3 baseTravel = heavy ? travel : root.forward * allowedDistance;
+        Vector3 leftGoal = origin + headingDelta * (leftAnchor - origin) + baseTravel;
+        Vector3 rightGoal = origin + headingDelta * (rightAnchor - origin) + baseTravel;
+        if (yaw < 8f) { leftGoal = leftAnchor + stride; rightGoal = rightAnchor + stride; }
+        UpdateLanding(ref leftLanding, ref leftLandingRotation, ref leftLocked, leftGoal,
+            headingDelta * leftRotation, lp, dt);
+        UpdateLanding(ref rightLanding, ref rightLandingRotation, ref rightLocked, rightGoal,
+            headingDelta * rightRotation, rp, dt);
+        Vector3 lt = Vector3.Lerp(leftAnchor, leftLanding, lp);
+        Vector3 rt = Vector3.Lerp(rightAnchor, rightLanding, rp);
         float lift = heavy ? Mathf.Min(0.12f, travel.magnitude * 0.35f) : stepLift * Mathf.Clamp01(allowedDistance / Mathf.Max(0.01f, stepDistance));
-        Quaternion lr = leftRotation, rr = rightRotation;
+        Quaternion lr = Quaternion.Slerp(leftRotation, leftLandingRotation, lp);
+        Quaternion rr = Quaternion.Slerp(rightRotation, rightLandingRotation, rp);
         Constrain(ref lt, ref lr, leftHeight, Mathf.Sin(lp * Mathf.PI) * lift);
         Constrain(ref rt, ref rr, rightHeight, Mathf.Sin(rp * Mathf.PI) * lift);
         float lower = Mathf.Clamp(Mathf.Min(lt.y - l.y, rt.y - r.y), -0.12f, 0f);
@@ -182,6 +193,15 @@ public sealed class AttackFootIK : MonoBehaviour
         lastRight = Vector3.Lerp(r, rt, weight);
         Apply(AvatarIKGoal.LeftFoot, lt, lr);
         Apply(AvatarIKGoal.RightFoot, rt, rr);
+    }
+
+    private static void UpdateLanding(ref Vector3 landing, ref Quaternion rotation, ref bool locked,
+        Vector3 goal, Quaternion goalRotation, float progress, float dt)
+    {
+        if (locked) return;
+        if (progress >= 0.85f) { locked = true; return; }
+        landing = Vector3.MoveTowards(landing, goal, dt * 3f);
+        rotation = Quaternion.RotateTowards(rotation, goalRotation, dt * 540f);
     }
 
     private void Constrain(ref Vector3 point, ref Quaternion rotation, float height, float lift)
