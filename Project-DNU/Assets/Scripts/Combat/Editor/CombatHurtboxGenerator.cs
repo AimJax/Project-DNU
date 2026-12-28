@@ -37,7 +37,7 @@ public static class CombatHurtboxGenerator
         public readonly List<Vector3> Points = new();
     }
 
-    private static readonly RegionDefinition[] Definitions =
+    private static RegionDefinition[] CreateDefinitions() => new RegionDefinition[]
     {
         new(HumanBodyBones.Head,
             CombatBodyRegion.Head, 2f, true),
@@ -163,7 +163,7 @@ public static class CombatHurtboxGenerator
 
         Dictionary<Transform, RegionFit> boneMap = new();
 
-        foreach (RegionDefinition definition in Definitions)
+        foreach (RegionDefinition definition in CreateDefinitions())
         {
             Transform bone =
                 animator.GetBoneTransform(definition.Bone);
