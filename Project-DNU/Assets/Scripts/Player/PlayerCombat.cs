@@ -65,11 +65,11 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         switch (Current)
         {
-            case Phase.Light: return frame < 6f ? 0.85f : frame < 10f ? 1.8f : frame < 15f ? 2.15f : 1.65f;
-            case Phase.Light2: return frame < 3f ? 0.95f : frame < 11f ? 2.2f : 1.7f;
-            case Phase.Light3: return frame < 6f ? 0.85f : frame < 10f ? 0.6f : frame < 16f ? 2.3f : frame < 22f ? 1.8f : 1.25f;
+            case Phase.Light: return frame < 7f ? 0.9f : frame < 15f ? 1.25f : 1.1f;
+            case Phase.Light2: return frame < 4f ? 1f : frame < 11f ? 1.35f : 1.1f;
+            case Phase.Light3: return frame < 8f ? 0.8f : frame < 16f ? 1.4f : 1.15f;
             case Phase.Heavy:
-            case Phase.HeavyRepeat: return frame < 23f ? 1.15f : frame < 30f ? 0.42f : frame < 41f ? 2.35f : frame < 50f ? 1.8f : 1.3f;
+            case Phase.HeavyRepeat: return frame < 24f ? 1.05f : frame < 30f ? 0.65f : frame < 41f ? 1.6f : 1.2f;
             default: return 1f;
         }
     }
