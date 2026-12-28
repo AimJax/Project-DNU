@@ -28,6 +28,13 @@ public class PlayerMovement : MonoBehaviour
     private Animator combatAnimator;
     private static readonly int InCombatHash = Animator.StringToHash("InCombat");
 
+    public float WalkSpeed => walkSpeed;
+    public float JogSpeed => runSpeed;
+    public float SprintSpeed => sprintSpeed;
+    public float CrouchSpeed => crouchSpeed;
+    public float CrouchHeight => crouchHeight;
+    public float HardLandingThreshold => hardLandingThreshold;
+
     public float CombatMoveSpeed => Mathf.Max(0.1f, combatMoveSpeed);
     public Vector3 HorizontalVelocity { get; private set; }
     public bool CombatMovementActive { get; private set; }
@@ -482,6 +489,9 @@ public class PlayerMovement : MonoBehaviour
             !controller.enabled)
         {
             gamepadSprinting = false;
+            HorizontalVelocity = Vector3.zero;
+            HorizontalSpeed = 0f;
+            CombatMovementActive = false;
             return;
         }
 
