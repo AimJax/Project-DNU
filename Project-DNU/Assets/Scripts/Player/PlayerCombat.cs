@@ -53,6 +53,35 @@ public sealed class PlayerCombat : NetworkBehaviour
     private readonly HashSet<Transform> swingTargets = new HashSet<Transform>();
     private readonly Dictionary<Transform, CombatHurtbox> sampleTargets = new Dictionary<Transform, CombatHurtbox>();
     private float remaining;
+    private readonly NetworkVariable<double> networkHitstopUntil = new NetworkVariable<double>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private double offlineHitstopUntil;
+    private double CombatClock => IsSpawned ? NetworkManager.ServerTime.Time : Time.unscaledTimeAsDouble;
+    private bool HitstopActive => CombatClock < (IsSpawned ? networkHitstopUntil.Value : offlineHitstopUntil);
+    private float attackPlaybackRate = 1f;
+    private bool hitstopIssued;
+    private bool IsStrikePhase => Current == Phase.Light || Current == Phase.Light2 || Current == Phase.Light3 || Current == Phase.Heavy || Current == Phase.HeavyRepeat;
+
+    private float StrikeRate(float frame)
+    {
+        switch (Current)
+        {
+            case Phase.Light: return frame < 7f ? 0.9f : frame < 15f ? 1.25f : 1.1f;
+            case Phase.Light2: return frame < 4f ? 1f : frame < 11f ? 1.35f : 1.1f;
+            case Phase.Light3: return frame < 8f ? 0.8f : frame < 16f ? 1.4f : 1.15f;
+            case Phase.Heavy:
+            case Phase.HeavyRepeat: return frame < 24f ? 1.05f : frame < 30f ? 0.65f : frame < 41f ? 1.6f : 1.2f;
+            default: return 1f;
+        }
+    }
+
+    private void BeginStrikeHitstop()
+    {
+        if (hitstopIssued) return;
+        hitstopIssued = true;
+        float duration = Current == Phase.Light ? 0.045f : Current == Phase.Light2 ? 0.04f : Current == Phase.Light3 ? 0.065f : 0.11f;
+        if (IsSpawned) networkHitstopUntil.Value = CombatClock + duration;
+        else offlineHitstopUntil = CombatClock + duration;
+    }
     private float phaseDuration;
     private byte queuedAttack;
     private bool CanBufferAttack => Current == Phase.Light || Current == Phase.Light2 ||
@@ -94,6 +123,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         get
         {
+            if (HitstopActive) return 0f;
             float frame = attackPresentationElapsed * 30f;
             switch (Current)
             {
@@ -177,6 +207,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         presented = -1;
         inputReady = false;
         charging = false;
+        offlineHitstopUntil = 0;
+        if (animator != null) animator.speed = 1f;
         ResetBladeSweep();
     }
 
@@ -185,6 +217,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void Update()
     {
+        attackPlaybackRate = HitstopActive ? 0f : StrikeRate(attackPresentationElapsed * 30f);
         if (Offline || (IsSpawned && IsServer))
             AdvancePhase();
 
@@ -208,7 +241,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             previousDiagnosticChord = chord;
         }
         PresentPhase();
-        attackPresentationElapsed += Time.deltaTime;
+        attackPlaybackRate = HitstopActive ? 0f : StrikeRate(attackPresentationElapsed * 30f);
+        if (animator != null) animator.speed = attackPlaybackRate;
+        attackPresentationElapsed += Time.deltaTime * attackPlaybackRate;
         if (handlingLayer >= 0)
         {
             handlingFadeElapsed += Time.deltaTime;
@@ -321,6 +356,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void EvaluateBlade(bool inHand)
     {
         animationStrikeActive = false;
+        if (HitstopActive) return;
         if (!bladeReady || !inHand || (health != null && health.IsDead) ||
             !GetHitWindow(out float start, out float end, out float damage))
         {
@@ -337,7 +373,8 @@ public sealed class PlayerCombat : NetworkBehaviour
             previousBladeValid = false;
             return;
         }
-        float frame = state.normalizedTime * state.length * 30f;
+        float authoredFrames = Current == Phase.Light ? 19f : Current == Phase.Light2 ? 15f : Current == Phase.Light3 ? 39f : 72f;
+        float frame = state.normalizedTime * authoredFrames;
         diagnosticAnimatorFrame = frame;
         animationStrikeActive = frame >= start && frame < end;
         bool same = previousBladeValid && previousBladePhase == (int)Current && frame >= previousBladeFrame;
@@ -464,6 +501,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (CombatDamageResolver.TryResolveHit(entry.Value, transform, damage, out float applied))
             {
                 swingTargets.Add(entry.Key);
+                BeginStrikeHitstop();
                 diagnosticHits++;
                 if (assisted) diagnosticAssistHits++;
                 if (!AttackActive) diagnosticOutsideHits++;
@@ -763,6 +801,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void SetPhase(Phase phase)
     {
         ResetBladeSweep();
+        hitstopIssued = false;
         if (IsSpawned)
             networkPhase.Value = (byte)phase;
         else
@@ -804,7 +843,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         if (!IsBusy)
             return;
-        remaining -= Time.deltaTime;
+        if (HitstopActive) return;
+        remaining -= Time.deltaTime * (IsStrikePhase ? StrikeRate(PhaseFrame) : 1f);
         if (queuedAttack != 0 && TryExecuteQueuedAttack()) return;
         if (remaining > 0f)
             return;
@@ -865,7 +905,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Heavy: start = 30f; end = 41f; distance = 0.60f; break;
             default: return Vector3.zero;
         }
-        motionProgress += deltaTime * 30f;
+        motionProgress += deltaTime * 30f * attackPlaybackRate;
         float t = Mathf.InverseLerp(start, end, motionProgress);
         float target = distance * Mathf.SmoothStep(0f, 1f, t);
         float step = Mathf.Max(0f, target - lungeDistance);
