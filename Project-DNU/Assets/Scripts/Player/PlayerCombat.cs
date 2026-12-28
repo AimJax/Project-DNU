@@ -64,7 +64,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     private float footworkWeight;
     private float footworkElapsed;
     private float footworkTravelRatio = 1f;
-    private static readonly int FootworkState = Animator.StringToHash("Attack Footwork.ForwardStep");
+    private static readonly int FootworkTime = Animator.StringToHash("AttackStepTime");
+    private float footworkSample;
+    private float footworkFilteredTravel = 1f;
 
     private float handlingWeight;
     private float handlingFadeFrom;
@@ -168,19 +170,31 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Heavy:
             case Phase.HeavyRepeat: start = 30f; end = 41f; offset = 0.5f; break;
             default:
-                footworkWeight = Mathf.MoveTowards(footworkWeight, 0f, Time.deltaTime / 0.08f);
+                footworkWeight = Mathf.MoveTowards(footworkWeight, 0f, Time.deltaTime / 0.15f);
                 animator.SetLayerWeight(footworkLayer, footworkWeight);
                 return;
         }
-        float frame = footworkElapsed * 30f;
-        // Faster half-stride, with a wider pose envelope independent of clip sampling.
-        float progress = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 1f, end - 1f, frame));
-        // Full leg override throughout the displacement window; ease only outside it.
+        // Local displacement and presentation share the same phase-relative frame.
+        // Observers use the presentation clock because they do not simulate movement.
+        float frame = motionPhase == (int)Current && (Offline || IsOwner)
+            ? motionProgress + Time.deltaTime * 30f : footworkElapsed * 30f;
+        float progress = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 1f, end, frame));
         float envelope = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 4f, start, frame)) *
-            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end, end + 5f, frame)));
-        footworkWeight = envelope * footworkTravelRatio;
-        if (envelope > 0f)
-            animator.Play(FootworkState, footworkLayer, Mathf.Repeat(offset + progress * 0.5f, 1f));
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end, end + 7f, frame)));
+        footworkFilteredTravel = Mathf.Lerp(footworkFilteredTravel, footworkTravelRatio,
+            1f - Mathf.Exp(-Time.deltaTime / 0.08f));
+        float target = envelope * footworkFilteredTravel;
+        // Do not jump to a different stride pose while the previous step is visible.
+        if (footworkWeight < 0.015f && envelope <= 0f)
+            footworkSample = offset;
+        else if (envelope > 0f)
+        {
+            float desired = offset + progress * 0.5f;
+            float delta = Mathf.DeltaAngle(footworkSample * 360f, desired * 360f) / 360f;
+            footworkSample += Mathf.Clamp(delta, -Time.deltaTime * 4f, Time.deltaTime * 4f);
+        }
+        animator.SetFloat(FootworkTime, Mathf.Repeat(footworkSample, 1f));
+        footworkWeight = Mathf.MoveTowards(footworkWeight, target, Time.deltaTime / (target > footworkWeight ? 0.07f : 0.15f));
         animator.SetLayerWeight(footworkLayer, footworkWeight);
     }
 
