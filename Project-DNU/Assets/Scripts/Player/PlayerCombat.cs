@@ -11,7 +11,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private enum Phase : byte
     {
         Stowed, Drawing, Relaxed, Stowing, QuickLight, QuickHeavy,
-        Light, Heavy, Recovery, ExitCombat
+        Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -20,6 +20,20 @@ public sealed class PlayerCombat : NetworkBehaviour
     private Phase offlinePhase;
     private Phase Current => IsSpawned ? (Phase)networkPhase.Value : offlinePhase;
     private float remaining;
+    private float phaseDuration;
+    private bool comboQueued;
+    private float lungeDistance;
+    private int motionPhase = -1;
+    private float motionProgress;
+    private float PhaseFrame => Mathf.Max(0f, (phaseDuration - remaining) * 30f);
+    private bool ComboWindow => (Current == Phase.Light && PhaseFrame >= 8f && PhaseFrame <= 19f) ||
+        (Current == Phase.Light2 && PhaseFrame >= 5f && PhaseFrame <= 15f);
+    public bool AttackActive => (Current == Phase.Light && PhaseFrame >= 10f && PhaseFrame < 15f) ||
+        (Current == Phase.Light2 && PhaseFrame >= 6f && PhaseFrame < 11f) ||
+        (Current == Phase.Light3 && PhaseFrame >= 10f && PhaseFrame < 16f) ||
+        (Current == Phase.Heavy && PhaseFrame >= 35f && PhaseFrame < 41f);
+    public bool RecoveryCancelable => (Current == Phase.Recovery || Current == Phase.Recovery2) && PhaseFrame >= 8f ||
+        Current == Phase.Light3 && PhaseFrame >= 26f || Current == Phase.Heavy && PhaseFrame >= 55f;
     private PlayerInput input;
     private PlayerMovement movement;
     private PlayerAnimation presentation;
@@ -44,7 +58,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         Current != Phase.QuickLight && Current != Phase.QuickHeavy;
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed;
     public bool InCombat => Current == Phase.Light || Current == Phase.Heavy ||
-        Current == Phase.Recovery;
+        Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3;
 
     private void Awake()
     {
@@ -188,7 +202,13 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         }
 
-        if (IsBusy || !CanStart())
+        if (IsBusy)
+        {
+            charging = false;
+            if (attack && !previousAttack && (Current == Phase.Light || Current == Phase.Light2))
+                Request(3);
+        }
+        else if (!CanStart())
             charging = false;
         else if (draw && !previousDraw)
         {
@@ -234,6 +254,11 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void Accept(byte action)
     {
+        if (action == 3)
+        {
+            if (ComboWindow && CanStart()) comboQueued = true;
+            return;
+        }
         if (action > 2 || IsBusy || !CanStart())
             return;
         if (action == 0)
@@ -251,18 +276,23 @@ public sealed class PlayerCombat : NetworkBehaviour
         else
             offlinePhase = phase;
 
+        comboQueued = false;
         switch (phase)
         {
             case Phase.Drawing:
             case Phase.Stowing: remaining = 0.8f; break;
             case Phase.QuickLight:
             case Phase.QuickHeavy: remaining = 0.367f; break;
-            case Phase.Light: remaining = 0.633f; break;
+            case Phase.Light: remaining = 19f / 30f; break;
+            case Phase.Light2: remaining = 15f / 30f; break;
+            case Phase.Light3: remaining = 39f / 30f; break;
             case Phase.Heavy: remaining = 2.4f; break;
-            case Phase.Recovery: remaining = 0.7f; break;
+            case Phase.Recovery:
+            case Phase.Recovery2: remaining = 0.7f; break;
             case Phase.ExitCombat: remaining = 0.6f; break;
             default: remaining = 0f; break;
         }
+        phaseDuration = remaining;
     }
 
     private void AdvancePhase()
@@ -283,11 +313,40 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Stowing: SetPhase(Phase.Stowed); break;
             case Phase.QuickLight: SetPhase(Phase.Light); break;
             case Phase.QuickHeavy: SetPhase(Phase.Heavy); break;
-            case Phase.Light: SetPhase(Phase.Recovery); break;
+            case Phase.Light: SetPhase(comboQueued ? Phase.Light2 : Phase.Recovery); break;
+            case Phase.Light2: SetPhase(comboQueued ? Phase.Light3 : Phase.Recovery2); break;
+            case Phase.Light3:
+            case Phase.Recovery2: SetPhase(Phase.ExitCombat); break;
             case Phase.Heavy:
             case Phase.Recovery: SetPhase(Phase.ExitCombat); break;
             case Phase.ExitCombat: SetPhase(Phase.Relaxed); break;
         }
+    }
+
+    // Called once by the locally controlled movement controller. No root motion.
+    public Vector3 ConsumeAttackDisplacement(float deltaTime)
+    {
+        if (motionPhase != (int)Current)
+        {
+            motionPhase = (int)Current;
+            motionProgress = 0f;
+            lungeDistance = 0f;
+        }
+        float start, end, distance;
+        switch (Current)
+        {
+            case Phase.Light: start = 8f; end = 15f; distance = 0.35f; break;
+            case Phase.Light2: start = 5f; end = 11f; distance = 0.25f; break;
+            case Phase.Light3: start = 8f; end = 16f; distance = 0.45f; break;
+            case Phase.Heavy: start = 30f; end = 41f; distance = 0.60f; break;
+            default: return Vector3.zero;
+        }
+        motionProgress += deltaTime * 30f;
+        float t = Mathf.InverseLerp(start, end, motionProgress);
+        float target = distance * Mathf.SmoothStep(0f, 1f, t);
+        float step = Mathf.Max(0f, target - lungeDistance);
+        lungeDistance = target;
+        return transform.forward * step;
     }
 
     private void PresentPhase()
@@ -316,6 +375,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.QuickLight:
             case Phase.QuickHeavy: state = "Base Layer.ShortswordHandling.QuickDraw"; break;
             case Phase.Light: state = "Base Layer.ShortswordCombat.LightAttack01"; blend = 0.02f; break;
+            case Phase.Light2: state = "Base Layer.ShortswordCombat.LightAttack02"; blend = 0.02f; break;
+            case Phase.Light3: state = "Base Layer.ShortswordCombat.LightAttack03"; blend = 0.02f; break;
+            case Phase.Recovery2: state = "Base Layer.ShortswordCombat.Recovery02"; blend = 0.0333f; break;
             case Phase.Heavy: state = "Base Layer.ShortswordCombat.HeavyAttack01"; blend = 0.02f; break;
             case Phase.Recovery: state = "Base Layer.ShortswordCombat.Recovery01"; blend = 0.0333f; break;
             default: state = "Base Layer.ShortswordCombat.ExitCombat"; break;

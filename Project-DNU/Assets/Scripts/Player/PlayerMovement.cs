@@ -674,8 +674,10 @@ public class PlayerMovement : MonoBehaviour
         Vector3 velocity = direction * speed;
         velocity.y = verticalVelocity;
 
+        Vector3 attackStep = combat != null && wasGrounded && !recovering
+            ? combat.ConsumeAttackDisplacement(deltaTime) : Vector3.zero;
         CollisionFlags collisions =
-            controller.Move(velocity * deltaTime);
+            controller.Move(velocity * deltaTime + attackStep);
 
         if ((collisions & CollisionFlags.Above) != 0 &&
             verticalVelocity > 0f)

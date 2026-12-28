@@ -626,8 +626,7 @@ AnimatorState:
   m_Name: LightAttack03
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: -6158832651803770282}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
@@ -1505,9 +1504,7 @@ AnimatorState:
   m_Name: LightAttack02
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: -6050428824455138248}
-  - {fileID: -7863216852399534434}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
@@ -2621,8 +2618,7 @@ AnimatorState:
   m_Name: Recovery02
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: 5156105821973798039}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
