@@ -236,10 +236,10 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             nextDiagnosticSync = Time.unscaledTime + 0.1f;
             bool valid = bladeReady && sword != null;
-            DiagnosticSnapshotRpc(PhaseFrame, AttackActive, bladeReady, valid,
+            DiagnosticSnapshotRpc(PhaseFrame, DiagnosticWindowActive, bladeReady, valid,
                 valid ? sword.TransformPoint(bladeBaseLocal) : Vector3.zero,
                 valid ? sword.TransformPoint(bladeTipLocal) : Vector3.zero,
-                diagnosticSamples, diagnosticOverlaps, diagnosticHits, diagnosticRejected);
+                diagnosticSamples, diagnosticOverlaps, diagnosticHits, diagnosticRejected, diagnosticOutsideHits, diagnosticBlocked, diagnosticAnimatorFrame);
         }
     }
 
@@ -295,15 +295,20 @@ public sealed class PlayerCombat : NetworkBehaviour
         swingTargets.Clear();
     }
 
+    private bool WideWindowExperiment => Application.isEditor || Debug.isDebugBuild;
+    private int diagnosticOutsideHits, diagnosticBlocked;
+    private float diagnosticAnimatorFrame;
+    private bool DiagnosticWindowActive => WideWindowExperiment ? GetHitWindow(out _, out _, out _) : AttackActive;
+
     private bool GetHitWindow(out float start, out float end, out float damage)
     {
         switch (Current)
         {
-            case Phase.Light: start = 10; end = 15; damage = 20; return true;
-            case Phase.Light2: start = 6; end = 11; damage = 20; return true;
-            case Phase.Light3: start = 10; end = 16; damage = 30; return true;
+            case Phase.Light: start = WideWindowExperiment ? 0 : 10; end = WideWindowExperiment ? float.PositiveInfinity : 15; damage = 20; return true;
+            case Phase.Light2: start = WideWindowExperiment ? 0 : 6; end = WideWindowExperiment ? float.PositiveInfinity : 11; damage = 20; return true;
+            case Phase.Light3: start = WideWindowExperiment ? 0 : 10; end = WideWindowExperiment ? float.PositiveInfinity : 16; damage = 30; return true;
             case Phase.Heavy:
-            case Phase.HeavyRepeat: start = 35; end = 41; damage = 45; return true;
+            case Phase.HeavyRepeat: start = WideWindowExperiment ? 0 : 35; end = WideWindowExperiment ? float.PositiveInfinity : 41; damage = 45; return true;
             default: start = end = damage = 0; return false;
         }
     }
@@ -321,6 +326,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         Vector3 grip = sword.position;
         Quaternion rotation = sword.rotation;
         float frame = PhaseFrame;
+        if (animator != null)
+        {
+            AnimatorStateInfo state = animator.IsInTransition(0) ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0);
+            diagnosticAnimatorFrame = state.normalizedTime * state.length * 30f;
+        }
         bool same = previousBladeValid && previousBladePhase == (int)Current && frame >= previousBladeFrame;
         if (same && frame > previousBladeFrame && previousBladeFrame < end && frame >= start)
         {
@@ -378,7 +388,11 @@ public sealed class PlayerCombat : NetworkBehaviour
             Transform target = box.CharacterRoot;
             if (target == null || target == transform || target.IsChildOf(transform) ||
                 transform.IsChildOf(target) || swingTargets.Contains(target)) continue;
-            if (BlockedByEnvironment(grip, box.HurtboxCollider.ClosestPoint(grip), target)) continue;
+            if (BlockedByEnvironment(grip, box.HurtboxCollider.ClosestPoint(grip), target))
+            {
+                diagnosticBlocked++;
+                continue;
+            }
             // Stable region selection for simultaneous overlaps: highest multiplier, then enum order.
             if (!sampleTargets.TryGetValue(target, out CombatHurtbox prior) ||
                 box.DamageMultiplier > prior.DamageMultiplier ||
@@ -391,6 +405,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             {
                 swingTargets.Add(entry.Key);
                 diagnosticHits++;
+                if (!AttackActive) diagnosticOutsideHits++;
                 diagnosticLast = $"{entry.Key.name}: {entry.Value.BodyRegion}, {applied:F2} damage";
                 diagnosticDamage = applied;
                 diagnosticDamageTime = Time.unscaledTime;
@@ -429,7 +444,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Server)]
     private void DiagnosticSnapshotRpc(float frame, bool active, bool ready, bool valid, Vector3 a, Vector3 b,
-        int samples, int overlaps, int hits, int rejected)
+        int samples, int overlaps, int hits, int rejected, int outsideHits, int blocked, float animatorFrame)
     {
         remoteDiagnosticFrame = frame;
         remoteDiagnosticActive = active;
@@ -441,6 +456,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         diagnosticOverlaps = overlaps;
         diagnosticHits = hits;
         diagnosticRejected = rejected;
+        diagnosticOutsideHits = outsideHits;
+        diagnosticBlocked = blocked;
+        diagnosticAnimatorFrame = animatorFrame;
     }
 
     [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Server)]
@@ -461,13 +479,15 @@ public sealed class PlayerCombat : NetworkBehaviour
         GUI.BeginGroup(new Rect(viewport.x, Screen.height - viewport.yMax, viewport.width, viewport.height));
         if (!diagnosticsVisible) { GUI.EndGroup(); return; }
         bool remote = IsSpawned && !IsServer;
-        bool active = remote ? remoteDiagnosticActive : AttackActive;
-        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), 185), GUI.skin.box);
-        GUILayout.Label("DNU — SWORD DIAGNOSTICS");
+        bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
+        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), 235), GUI.skin.box);
+        GUILayout.Label("DNU — FULL ATTACK WINDOW EXPERIMENT");
         GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {(remote ? remoteBladeReady : bladeReady)} | Mask: {hurtboxMask}");
         GUILayout.Label($"Phase: {Current} | Frame: {(remote ? remoteDiagnosticFrame : PhaseFrame):F1} | Active: {active}");
         GUILayout.Label($"Samples: {diagnosticSamples} | Overlaps: {diagnosticOverlaps} | Hits: {diagnosticHits} | Rejected: {diagnosticRejected}");
         GUILayout.Label($"Sword: {(sword != null ? sword.name : "Missing")} | Hand: {(sword != null && sword.parent == handSocket)} | Seat: {hipSeat != null}");
+        GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Outside original window hits: {diagnosticOutsideHits}");
+        GUILayout.Label($"Obstruction rejects: {diagnosticBlocked}");
         GUILayout.Label(diagnosticLast);
         GUILayout.EndArea();
         if (remote ? remoteBladeValid : bladeReady && sword != null)
