@@ -65,7 +65,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private float footworkElapsed;
     private float footworkTravelRatio = 1f;
     private static readonly int FootworkState = Animator.StringToHash("Attack Footwork.ForwardStep");
-    [SerializeField, Range(0f, 1f)] private float attackFootworkWeight = 0.85f;
+
     private float handlingWeight;
     private float handlingFadeFrom;
     private float handlingFadeTo;
@@ -175,10 +175,10 @@ public sealed class PlayerCombat : NetworkBehaviour
         float frame = footworkElapsed * 30f;
         // Faster half-stride, with a wider pose envelope independent of clip sampling.
         float progress = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 1f, end - 1f, frame));
-        float envelope = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 4f, start + 1f, frame)) *
-            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end - 1f, end + 5f, frame)));
-        float target = attackFootworkWeight * envelope * footworkTravelRatio;
-        footworkWeight = Mathf.Lerp(footworkWeight, target, 1f - Mathf.Exp(-Time.deltaTime / 0.035f));
+        // Full leg override throughout the displacement window; ease only outside it.
+        float envelope = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 4f, start, frame)) *
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end, end + 5f, frame)));
+        footworkWeight = envelope * footworkTravelRatio;
         if (envelope > 0f)
             animator.Play(FootworkState, footworkLayer, Mathf.Repeat(offset + progress * 0.5f, 1f));
         animator.SetLayerWeight(footworkLayer, footworkWeight);
