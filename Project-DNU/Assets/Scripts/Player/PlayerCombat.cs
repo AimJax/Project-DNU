@@ -11,7 +11,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private enum Phase : byte
     {
         Stowed, Drawing, Relaxed, Stowing, QuickLight, QuickHeavy,
-        Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2
+        Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2, Ready
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -19,6 +19,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private Phase offlinePhase;
     private Phase Current => IsSpawned ? (Phase)networkPhase.Value : offlinePhase;
+    [SerializeField, Min(1f)] private float combatInactivityTimeout = 15f;
     private float remaining;
     private float phaseDuration;
     private bool comboQueued;
@@ -56,8 +57,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public bool WeaponDrawn => Current != Phase.Stowed && Current != Phase.Drawing &&
         Current != Phase.QuickLight && Current != Phase.QuickHeavy;
-    public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed;
-    public bool InCombat => Current == Phase.Light || Current == Phase.Heavy ||
+    public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed && Current != Phase.Ready;
+    public bool InCombat => Current == Phase.Ready || Current == Phase.Light || Current == Phase.Heavy ||
         Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3;
 
     private void Awake()
@@ -290,6 +291,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Recovery:
             case Phase.Recovery2: remaining = 0.7f; break;
             case Phase.ExitCombat: remaining = 0.6f; break;
+            case Phase.Ready: remaining = Mathf.Max(1f, combatInactivityTimeout); break;
             default: remaining = 0f; break;
         }
         phaseDuration = remaining;
@@ -300,6 +302,12 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (Current != Phase.Stowed && health != null && health.IsDead)
         {
             SetPhase(Phase.Stowed);
+            return;
+        }
+        if (Current == Phase.Ready)
+        {
+            remaining -= Time.deltaTime;
+            if (remaining <= 0f) SetPhase(Phase.ExitCombat);
             return;
         }
         if (!IsBusy)
@@ -316,9 +324,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Light: SetPhase(comboQueued ? Phase.Light2 : Phase.Recovery); break;
             case Phase.Light2: SetPhase(comboQueued ? Phase.Light3 : Phase.Recovery2); break;
             case Phase.Light3:
-            case Phase.Recovery2: SetPhase(Phase.ExitCombat); break;
+            case Phase.Recovery2: SetPhase(Phase.Ready); break;
             case Phase.Heavy:
-            case Phase.Recovery: SetPhase(Phase.ExitCombat); break;
+            case Phase.Recovery: SetPhase(Phase.Ready); break;
             case Phase.ExitCombat: SetPhase(Phase.Relaxed); break;
         }
     }
@@ -370,6 +378,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 if (initial) return;
                 state = "Base Layer.Locomotion"; blend = 0.08f; break;
             case Phase.Drawing: state = "Base Layer.ShortswordHandling.NormalDraw"; break;
+            case Phase.Ready: state = "Base Layer.ShortswordCombat.CombatIdle"; blend = 0.05f; break;
             case Phase.Relaxed: state = "Base Layer.ShortswordHandling.RelaxedLocomotion"; blend = 0.08f; break;
             case Phase.Stowing: state = "Base Layer.ShortswordHandling.StowWeapon"; break;
             case Phase.QuickLight:
