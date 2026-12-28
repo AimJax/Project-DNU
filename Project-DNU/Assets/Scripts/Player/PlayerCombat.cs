@@ -32,6 +32,14 @@ public sealed class PlayerCombat : NetworkBehaviour
     private bool inputReady;
     private int presented = -1;
 
+    [Header("Shortsword presentation (prototype equipment)")]
+    [SerializeField] private Transform sword;
+    [SerializeField] private Transform handSocket;
+    private Transform hipSeat;
+    private static readonly int DrawState = Animator.StringToHash("Base Layer.ShortswordHandling.NormalDraw");
+    private static readonly int QuickState = Animator.StringToHash("Base Layer.ShortswordHandling.QuickDraw");
+    private static readonly int StowState = Animator.StringToHash("Base Layer.ShortswordHandling.StowWeapon");
+
     public bool WeaponDrawn => Current != Phase.Stowed && Current != Phase.Drawing &&
         Current != Phase.QuickLight && Current != Phase.QuickHeavy;
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed;
@@ -45,6 +53,20 @@ public sealed class PlayerCombat : NetworkBehaviour
         presentation = GetComponent<PlayerAnimation>();
         health = GetComponent<CombatHealth>();
         animator = GetComponentInChildren<Animator>(true);
+        if (animator != null && animator.isHuman && sword != null && handSocket != null)
+        {
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips != null)
+            {
+                hipSeat = new GameObject("Shortsword_Seat").transform;
+                hipSeat.SetParent(hips, false);
+                // Blender evaluated bone-relative seat, reflected across X.
+                // Same conversion reproduces the existing calibrated hand socket.
+                hipSeat.localPosition = new Vector3(-0.27000023f, 0.1329999f, 0.06499998f);
+                hipSeat.localRotation = new Quaternion(0.73182559f, -0.12252461f, 0.67030145f, -0.01072382f);
+                AttachSword(hipSeat);
+            }
+        }
     }
 
     public override void OnNetworkSpawn()
@@ -80,6 +102,45 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
 
         PresentPhase();
+    }
+
+    private void LateUpdate()
+    {
+        if (hipSeat == null || sword == null || handSocket == null || animator == null)
+            return;
+        bool inHand;
+        switch (Current)
+        {
+            case Phase.Stowed: inHand = false; break;
+            case Phase.Drawing: inHand = ReachedTransfer(DrawState, 10f / 24f); break;
+            case Phase.QuickLight:
+            case Phase.QuickHeavy: inHand = ReachedTransfer(QuickState, 5f / 11f); break;
+            case Phase.Stowing: inHand = !ReachedTransfer(StowState, 15f / 24f); break;
+            default: inHand = true; break;
+        }
+        AttachSword(inHand ? handSocket : hipSeat);
+    }
+
+    private bool ReachedTransfer(int state, float threshold)
+    {
+        if (animator.IsInTransition(0))
+        {
+            AnimatorStateInfo next = animator.GetNextAnimatorStateInfo(0);
+            if (next.fullPathHash == state)
+                return next.normalizedTime >= threshold;
+        }
+        AnimatorStateInfo current = animator.GetCurrentAnimatorStateInfo(0);
+        return current.fullPathHash == state && current.normalizedTime >= threshold;
+    }
+
+    private void AttachSword(Transform seat)
+    {
+        if (sword.parent == seat)
+            return;
+        sword.SetParent(seat, false);
+        sword.localPosition = Vector3.zero;
+        sword.localRotation = Quaternion.identity;
+        sword.localScale = Vector3.one;
     }
 
     private bool CanStart()

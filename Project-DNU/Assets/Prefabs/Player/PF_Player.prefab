@@ -2125,3 +2125,5 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerCombat
   heavyHoldSeconds: 0.2
+  sword: {fileID: 4022998472085763853}
+  handSocket: {fileID: 849053847007116890}
