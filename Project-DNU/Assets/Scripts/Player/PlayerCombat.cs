@@ -65,11 +65,11 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         switch (Current)
         {
-            case Phase.Light: return frame < 7f ? 0.9f : frame < 15f ? 1.25f : 1.1f;
-            case Phase.Light2: return frame < 4f ? 1f : frame < 11f ? 1.35f : 1.1f;
-            case Phase.Light3: return frame < 8f ? 0.8f : frame < 16f ? 1.4f : 1.15f;
+            case Phase.Light: return frame < 6f ? 0.85f : frame < 10f ? 1.8f : frame < 15f ? 2.15f : 1.65f;
+            case Phase.Light2: return frame < 3f ? 0.95f : frame < 11f ? 2.2f : 1.7f;
+            case Phase.Light3: return frame < 6f ? 0.85f : frame < 10f ? 0.6f : frame < 16f ? 2.3f : frame < 22f ? 1.8f : 1.25f;
             case Phase.Heavy:
-            case Phase.HeavyRepeat: return frame < 24f ? 1.05f : frame < 30f ? 0.65f : frame < 41f ? 1.6f : 1.2f;
+            case Phase.HeavyRepeat: return frame < 23f ? 1.15f : frame < 30f ? 0.42f : frame < 41f ? 2.35f : frame < 50f ? 1.8f : 1.3f;
             default: return 1f;
         }
     }
@@ -78,7 +78,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         if (hitstopIssued) return;
         hitstopIssued = true;
-        float duration = Current == Phase.Light ? 0.045f : Current == Phase.Light2 ? 0.04f : Current == Phase.Light3 ? 0.065f : 0.11f;
+        float duration = Current == Phase.Light ? 0.085f : Current == Phase.Light2 ? 0.075f : Current == Phase.Light3 ? 0.115f : 0.155f;
         if (IsSpawned) networkHitstopUntil.Value = CombatClock + duration;
         else offlineHitstopUntil = CombatClock + duration;
     }
@@ -407,7 +407,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             SampleBlade(a, b, damage, grip);
         }
         // Run after the physical sweep, and only during or across the authored strike interval.
-        if (animationStrikeActive || (same && previousBladeFrame < end && frame >= start && frame > previousBladeFrame))
+        float assistImpact = Current == Phase.Light ? 13f : Current == Phase.Light2 ? 8f : Current == Phase.Light3 ? 12f : 38f;
+        if ((animationStrikeActive && frame >= assistImpact) ||
+            (same && previousBladeFrame < end && frame >= assistImpact && frame > previousBladeFrame))
             SampleCloseStrike(damage);
         previousGrip = grip;
         previousSwordRotation = rotation;
