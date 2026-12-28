@@ -25,8 +25,7 @@ public class PlayerMovement : MonoBehaviour
 
     [Header("Combat Movement")]
     [SerializeField, Min(0.1f)] private float combatMoveSpeed = 2f;
-    private Animator combatAnimator;
-    private static readonly int InCombatHash = Animator.StringToHash("InCombat");
+    private PlayerCombat combat;
 
     public float WalkSpeed => walkSpeed;
     public float JogSpeed => runSpeed;
@@ -131,7 +130,7 @@ public class PlayerMovement : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         playerInput = GetComponent<PlayerInput>();
-        combatAnimator = GetComponentInChildren<Animator>(true);
+        combat = GetComponent<PlayerCombat>();
 
         standingHeight = controller.height;
         standingCenter = controller.center;
@@ -512,16 +511,17 @@ public class PlayerMovement : MonoBehaviour
 
         groundingInitialized = true;
 
-        bool combatRequested = combatAnimator != null &&
-            combatAnimator.GetBool(InCombatHash);
+        bool combatRequested = combat != null && combat.InCombat;
+        bool combatBusy = combat != null && combat.IsBusy;
+        bool weaponDrawn = combat != null && combat.WeaponDrawn;
 
         UpdatePosture(
-            recovering || (combatRequested && CurrentPosture == PostureState.Standing),
+            recovering || combatBusy || (weaponDrawn && CurrentPosture == PostureState.Standing),
             wasGrounded,
             deltaTime);
 
         bool movementLocked =
-            recovering || IsPostureTransitioning;
+            recovering || IsPostureTransitioning || combatBusy;
 
         bool fullyStanding =
             CurrentPosture == PostureState.Standing;
@@ -634,7 +634,7 @@ public class PlayerMovement : MonoBehaviour
 
             if (!movementLocked &&
                 fullyStanding &&
-                !CombatMovementActive &&
+                !CombatMovementActive && !weaponDrawn &&
                 jumpAction.WasPressedThisFrame())
             {
                 verticalVelocity = Mathf.Sqrt(

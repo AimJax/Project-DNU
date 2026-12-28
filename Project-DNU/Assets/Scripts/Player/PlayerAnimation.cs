@@ -63,9 +63,11 @@ public class PlayerAnimation : NetworkBehaviour
     private NetworkVariable<Vector2> networkCombatMove = new NetworkVariable<Vector2>(
         Vector2.zero, NetworkVariableReadPermission.Everyone,
         NetworkVariableWritePermission.Owner);
-    private NetworkVariable<bool> networkInCombat = new NetworkVariable<bool>(
-        false, NetworkVariableReadPermission.Everyone,
-        NetworkVariableWritePermission.Owner);
+    private PlayerCombat combat;
+
+    public bool CanStartRemoteCombat => networkGrounded.Value &&
+        networkPosture.Value == (byte)PlayerMovement.PostureState.Standing &&
+        !networkHardLanding.Value;
 
     private PlayerMovement movement;
     private CharacterController remoteController;
@@ -140,6 +142,7 @@ public class PlayerAnimation : NetworkBehaviour
     private void Awake()
     {
         movement = GetComponent<PlayerMovement>();
+        combat = GetComponent<PlayerCombat>();
 
         // Movement owns the tuning; legacy serialized fields remain
         // for compatibility with existing prefab data.
@@ -276,14 +279,15 @@ public class PlayerAnimation : NetworkBehaviour
             if (IsSpawned && IsOwner)
             {
                 networkCombatMove.Value = blend;
-                networkInCombat.Value = animator.GetBool(InCombatHash);
+
             }
         }
         else
         {
-            animator.SetBool(InCombatHash, networkInCombat.Value);
+
             blend = grounded ? networkCombatMove.Value : Vector2.zero;
         }
+        animator.SetBool(InCombatHash, combat != null && combat.InCombat);
         animator.SetFloat(CombatMoveXHash, blend.x, dampingTime, Time.deltaTime);
         animator.SetFloat(CombatMoveYHash, blend.y, dampingTime, Time.deltaTime);
     }

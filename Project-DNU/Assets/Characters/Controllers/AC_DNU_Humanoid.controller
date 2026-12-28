@@ -148,8 +148,7 @@ AnimatorState:
   m_Name: QuickDraw
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: 8939619040555783980}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
@@ -312,9 +311,7 @@ AnimatorState:
   m_Name: LightAttack01
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: 4903970899943501419}
-  - {fileID: -5686777619704218028}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
@@ -368,8 +365,7 @@ AnimatorState:
   m_Name: StowWeapon
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: -7942690800245043967}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
@@ -960,8 +956,7 @@ AnimatorState:
   m_Name: NormalDraw
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: 6026389801502083355}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
@@ -1305,8 +1300,7 @@ AnimatorState:
   m_Name: HeavyAttack01
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: -7676644111668835485}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
@@ -1332,8 +1326,7 @@ AnimatorState:
   m_Name: Recovery01
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: -5476664247914900411}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
@@ -2340,8 +2333,7 @@ AnimatorState:
   m_Name: ExitCombat
   m_Speed: 1
   m_CycleOffset: 0
-  m_Transitions:
-  - {fileID: -3251181797168561015}
+  m_Transitions: []
   m_StateMachineBehaviours: []
   m_Position: {x: 50, y: 50, z: 0}
   m_IKOnFeet: 0
