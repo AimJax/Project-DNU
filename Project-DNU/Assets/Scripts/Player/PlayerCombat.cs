@@ -438,6 +438,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (animator == null || presented == (int)Current)
             return;
         bool initial = presented < 0;
+        Phase previous = initial ? Phase.Stowed : (Phase)presented;
         presented = (int)Current;
         animator.SetBool("WeaponDrawn", WeaponDrawn);
         animator.SetBool("InCombat", InCombat);
@@ -496,6 +497,21 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Recovery: state = "Base Layer.ShortswordCombat.Recovery01"; blend = 0.0333f; break;
             default: state = "Base Layer.ShortswordCombat.ExitCombat"; break;
         }
+        // Preserve authored consecutive light links and quickdraw handoffs.
+        // Other attacks need a longer pose blend, not a delayed gameplay phase.
+        bool light = Current == Phase.Light || Current == Phase.Light2 || Current == Phase.Light3;
+        bool heavy = Current == Phase.Heavy || Current == Phase.HeavyRepeat;
+        if (light || heavy)
+        {
+            bool authoredLink = (previous == Phase.Light && Current == Phase.Light2) ||
+                (previous == Phase.Light2 && Current == Phase.Light3) ||
+                (previous == Phase.QuickLight && Current == Phase.Light) ||
+                (previous == Phase.QuickHeavy && Current == Phase.Heavy);
+            if (!authoredLink)
+                blend = heavy ? 0.18f : 0.12f;
+        }
+        else if (Current == Phase.Ready)
+            blend = 0.14f;
         int target = Animator.StringToHash(state);
         if (IsLocomotionState(target))
             BlendLocomotion(target, blend);
