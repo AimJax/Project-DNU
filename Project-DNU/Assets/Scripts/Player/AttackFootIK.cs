@@ -19,6 +19,10 @@ public sealed class AttackFootIK : MonoBehaviour
     private float stepDistance, stepLift, engageTime = 0.10f;
     private Vector3 stepDirection, lastLeft, lastRight;
     private float allowedDistance;
+    private Vector3 finalLeft, finalRight;
+    private Quaternion finalLeftRotation, finalRightRotation;
+    private bool hasTargets;
+    private bool releasing;
     private readonly RaycastHit[] obstacleHits = new RaycastHit[32];
 
     public void Initialize(Animator source, Transform playerRoot, PlayerMovement playerMovement)
@@ -30,9 +34,18 @@ public sealed class AttackFootIK : MonoBehaviour
 
     public void SetStep(int attackPhase, float stepProgress, float blend, bool leadLeft, float distance, float lift, float engage)
     {
-        phase = attackPhase;
-        progress = stepProgress;
         desiredWeight = blend;
+        if (attackPhase < 0)
+        {
+            releasing = true;
+            phase = -1;
+            return;
+        }
+        bool newStep = phase != attackPhase;
+        phase = attackPhase;
+        if (newStep) progress = stepProgress;
+        else progress = Mathf.Max(progress, stepProgress);
+        releasing = false;
         leftLead = leadLeft;
         if (attackPhase >= 0)
         {
@@ -102,16 +115,31 @@ public sealed class AttackFootIK : MonoBehaviour
             }
             captured = true;
             capturedPhase = phase;
+            hasTargets = false;
         }
         weight = Mathf.MoveTowards(weight, target, dt / (target > weight ? Mathf.Max(0.01f, engageTime) : 0.12f));
         if (!captured || weight <= 0.001f)
         {
             captured = false;
+            hasTargets = false;
+            capturedPhase = -1;
             pelvisOffset = 0f;
             animator.SetIKPositionWeight(AvatarIKGoal.LeftFoot, 0f);
             animator.SetIKPositionWeight(AvatarIKGoal.RightFoot, 0f);
             animator.SetIKRotationWeight(AvatarIKGoal.LeftFoot, 0f);
             animator.SetIKRotationWeight(AvatarIKGoal.RightFoot, 0f);
+            return;
+        }
+        // Freeze the last evaluated world-space targets throughout release.
+        // Also hold them during the windup of a newly queued attack until capture.
+        if (hasTargets && (releasing || capturedPhase != phase))
+        {
+            pelvisOffset = Mathf.MoveTowards(pelvisOffset, 0f, dt * 0.8f);
+            animator.bodyPosition += Vector3.up * pelvisOffset;
+            lastLeft = Vector3.Lerp(l, finalLeft, weight);
+            lastRight = Vector3.Lerp(r, finalRight, weight);
+            Apply(AvatarIKGoal.LeftFoot, finalLeft, finalLeftRotation);
+            Apply(AvatarIKGoal.RightFoot, finalRight, finalRightRotation);
             return;
         }
         Vector3 travel = Vector3.ProjectOnPlane(root.position - origin, Vector3.up);
@@ -133,6 +161,11 @@ public sealed class AttackFootIK : MonoBehaviour
         float lower = Mathf.Clamp(Mathf.Min(lt.y - l.y, rt.y - r.y), -0.12f, 0f);
         pelvisOffset = Mathf.MoveTowards(pelvisOffset, lower * weight, dt * 0.8f);
         animator.bodyPosition += Vector3.up * pelvisOffset;
+        finalLeft = lt;
+        finalRight = rt;
+        finalLeftRotation = lr;
+        finalRightRotation = rr;
+        hasTargets = true;
         lastLeft = Vector3.Lerp(l, lt, weight);
         lastRight = Vector3.Lerp(r, rt, weight);
         Apply(AvatarIKGoal.LeftFoot, lt, lr);
