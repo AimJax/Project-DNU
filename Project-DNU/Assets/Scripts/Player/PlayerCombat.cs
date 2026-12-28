@@ -82,28 +82,6 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         impactLocalStart = Time.unscaledTime;
         impactStrength = strength;
-        if (Application.isBatchMode) return;
-        Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
-        if (shader == null) shader = Shader.Find("Sprites/Default");
-        if (shader == null) return;
-        GameObject fx = new GameObject("Sword impact");
-        fx.transform.position = point;
-        fx.transform.rotation = Quaternion.LookRotation(direction.sqrMagnitude > 0.001f ? direction : transform.forward);
-        ParticleSystem ps = fx.AddComponent<ParticleSystem>();
-        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-        var main = ps.main;
-        main.loop = false; main.duration = 0.12f; main.startLifetime = new ParticleSystem.MinMaxCurve(0.09f, 0.19f);
-        main.startSpeed = new ParticleSystem.MinMaxCurve(1.5f, 3.5f);
-        main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.065f);
-        main.startColor = new Color(1f, 0.83f, 0.55f, 1f);
-        main.simulationSpace = ParticleSystemSimulationSpace.World;
-        var emission = ps.emission; emission.rateOverTime = 0f;
-        var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Cone; shape.angle = 35f; shape.radius = 0.025f;
-        var renderer = ps.GetComponent<ParticleSystemRenderer>();
-        Material material = new Material(shader);
-        renderer.sharedMaterial = material;
-        ps.Play(); ps.Emit(strength > 0.7f ? 18 : 9);
-        Destroy(fx, 0.5f); Destroy(material, 0.5f);
     }
 
     [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
