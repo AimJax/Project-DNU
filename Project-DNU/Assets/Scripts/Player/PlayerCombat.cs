@@ -46,6 +46,10 @@ public sealed class PlayerCombat : NetworkBehaviour
     private int previousBladePhase = -1;
     private int hurtboxMask;
     private readonly Collider[] bladeHits = new Collider[64];
+    [SerializeField, Min(0f)] private float closeStrikeReach = 1.15f;
+    [SerializeField, Range(0f, 90f)] private float closeStrikeHalfAngle = 65f;
+    private int diagnosticAssistHits;
+    private readonly Collider[] assistHits = new Collider[64];
     private readonly HashSet<Transform> swingTargets = new HashSet<Transform>();
     private readonly Dictionary<Transform, CombatHurtbox> sampleTargets = new Dictionary<Transform, CombatHurtbox>();
     private float remaining;
@@ -239,7 +243,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             DiagnosticSnapshotRpc(PhaseFrame, DiagnosticWindowActive, bladeReady, valid,
                 valid ? sword.TransformPoint(bladeBaseLocal) : Vector3.zero,
                 valid ? sword.TransformPoint(bladeTipLocal) : Vector3.zero,
-                diagnosticSamples, diagnosticOverlaps, diagnosticHits, diagnosticRejected, diagnosticOutsideHits, diagnosticBlocked, diagnosticAnimatorFrame);
+                diagnosticSamples, diagnosticOverlaps, diagnosticHits, diagnosticRejected, diagnosticOutsideHits, diagnosticBlocked, diagnosticAnimatorFrame, diagnosticAssistHits);
         }
     }
 
@@ -365,6 +369,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             Physics.SyncTransforms();
             SampleBlade(a, b, damage, grip);
         }
+        // Run after the physical sweep, and only during or across the authored strike interval.
+        if (animationStrikeActive || (same && previousBladeFrame < end && frame >= start && frame > previousBladeFrame))
+            SampleCloseStrike(damage);
         previousGrip = grip;
         previousSwordRotation = rotation;
         previousBladeFrame = frame;
@@ -404,14 +411,63 @@ public sealed class PlayerCombat : NetworkBehaviour
                 (box.DamageMultiplier == prior.DamageMultiplier && (int)box.BodyRegion < (int)prior.BodyRegion))
                 sampleTargets[target] = box;
         }
+        ResolveSampleTargets(damage, false);
+    }
+
+    private void SampleCloseStrike(float damage)
+    {
+        if (closeStrikeReach <= 0f) return;
+        Physics.SyncTransforms();
+        CharacterController controller = GetComponent<CharacterController>();
+        Vector3 center = controller != null ? transform.TransformPoint(controller.center) : transform.position;
+        float height = controller != null ? controller.height * Mathf.Abs(transform.lossyScale.y) : 2f;
+        Vector3 lower = center - Vector3.up * height * 0.22f;
+        Vector3 upper = center + Vector3.up * height * 0.22f;
+        Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+        float minDot = Mathf.Cos(closeStrikeHalfAngle * Mathf.Deg2Rad);
+        int count = Physics.OverlapCapsuleNonAlloc(lower, upper, closeStrikeReach, assistHits, hurtboxMask, QueryTriggerInteraction.Collide);
+        Collider[] hits = assistHits;
+        if (count == assistHits.Length)
+        {
+            hits = Physics.OverlapCapsule(lower, upper, closeStrikeReach, hurtboxMask, QueryTriggerInteraction.Collide);
+            count = hits.Length;
+        }
+        sampleTargets.Clear();
+        for (int i = 0; i < count; i++)
+        {
+            CombatHurtbox box = hits[i].GetComponent<CombatHurtbox>();
+            if (box == null || !box.isActiveAndEnabled || box.DamageMultiplier <= 0f) continue;
+            Transform target = box.CharacterRoot;
+            if (target == null || target == transform || target.IsChildOf(transform) ||
+                transform.IsChildOf(target) || swingTargets.Contains(target)) continue;
+            Vector3 direction = Vector3.ProjectOnPlane(target.position - transform.position, Vector3.up);
+            if (direction.sqrMagnitude < 0.0001f || Vector3.Dot(forward, direction.normalized) < minDot) continue;
+            // Prefer central anatomical contact, never manufacture a headshot from assistance.
+            if (box.BodyRegion != CombatBodyRegion.Chest && box.BodyRegion != CombatBodyRegion.Abdomen &&
+                box.BodyRegion != CombatBodyRegion.Pelvis) continue;
+            Vector3 contact = box.HurtboxCollider.ClosestPoint(center);
+            Vector3 planar = Vector3.ProjectOnPlane(contact - center, Vector3.up);
+            if (planar.sqrMagnitude > closeStrikeReach * closeStrikeReach ||
+                Mathf.Abs(contact.y - center.y) > height * 0.45f) continue;
+            if (BlockedByEnvironment(center, contact, target)) { diagnosticBlocked++; continue; }
+            if (!sampleTargets.TryGetValue(target, out CombatHurtbox prior) ||
+                (contact - center).sqrMagnitude < (prior.HurtboxCollider.ClosestPoint(center) - center).sqrMagnitude)
+                sampleTargets[target] = box;
+        }
+        ResolveSampleTargets(damage, true);
+    }
+
+    private void ResolveSampleTargets(float damage, bool assisted)
+    {
         foreach (var entry in sampleTargets)
         {
             if (CombatDamageResolver.TryResolveHit(entry.Value, transform, damage, out float applied))
             {
                 swingTargets.Add(entry.Key);
                 diagnosticHits++;
+                if (assisted) diagnosticAssistHits++;
                 if (!AttackActive) diagnosticOutsideHits++;
-                diagnosticLast = $"{entry.Key.name}: {entry.Value.BodyRegion}, {applied:F2} damage";
+                diagnosticLast = $"{(assisted ? "Assist" : "Blade")} {entry.Key.name}: {entry.Value.BodyRegion}, {applied:F2} damage";
                 diagnosticDamage = applied;
                 diagnosticDamageTime = Time.unscaledTime;
                 diagnosticDamagePoint = entry.Value.transform.position;
@@ -449,7 +505,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Server)]
     private void DiagnosticSnapshotRpc(float frame, bool active, bool ready, bool valid, Vector3 a, Vector3 b,
-        int samples, int overlaps, int hits, int rejected, int outsideHits, int blocked, float animatorFrame)
+        int samples, int overlaps, int hits, int rejected, int outsideHits, int blocked, float animatorFrame, int assistCount)
     {
         remoteDiagnosticFrame = frame;
         remoteDiagnosticActive = active;
@@ -464,6 +520,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         diagnosticOutsideHits = outsideHits;
         diagnosticBlocked = blocked;
         diagnosticAnimatorFrame = animatorFrame;
+        diagnosticAssistHits = assistCount;
     }
 
     [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Server)]
@@ -492,7 +549,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         GUILayout.Label($"Samples: {diagnosticSamples} | Overlaps: {diagnosticOverlaps} | Hits: {diagnosticHits} | Rejected: {diagnosticRejected}");
         GUILayout.Label($"Sword: {(sword != null ? sword.name : "Missing")} | Hand: {(sword != null && sword.parent == handSocket)} | Seat: {hipSeat != null}");
         GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Timer mismatch hits: {diagnosticOutsideHits}");
-        GUILayout.Label($"Obstruction rejects: {diagnosticBlocked}");
+        GUILayout.Label($"Obstruction rejects: {diagnosticBlocked} | Assisted hits: {diagnosticAssistHits}");
         GUILayout.Label(diagnosticLast);
         GUILayout.EndArea();
         if (remote ? remoteBladeValid : bladeReady && sword != null)
