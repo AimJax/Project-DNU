@@ -60,6 +60,12 @@ public sealed class PlayerCombat : NetworkBehaviour
     public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat;
     private bool Handling => Current == Phase.Drawing || Current == Phase.Stowing || Current == Phase.ExitCombat;
     private int handlingLayer = -1;
+    private int footworkLayer = -1;
+    private float footworkWeight;
+    private float footworkElapsed;
+    private float footworkTravelRatio = 1f;
+    private static readonly int FootworkState = Animator.StringToHash("Attack Footwork.ForwardStep");
+    [SerializeField, Range(0f, 1f)] private float attackFootworkWeight = 0.85f;
     private float handlingWeight;
     private float handlingFadeFrom;
     private float handlingFadeTo;
@@ -85,7 +91,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         presentation = GetComponent<PlayerAnimation>();
         health = GetComponent<CombatHealth>();
         animator = GetComponentInChildren<Animator>(true);
-        if (animator != null) handlingLayer = animator.GetLayerIndex("Weapon Handling");
+        if (animator != null)
+        {
+            handlingLayer = animator.GetLayerIndex("Weapon Handling");
+            footworkLayer = animator.GetLayerIndex("Attack Footwork");
+        }
         if (animator != null && animator.isHuman && sword != null && handSocket != null)
         {
             Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
@@ -135,6 +145,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
 
         PresentPhase();
+        UpdateAttackFootwork();
         if (handlingLayer >= 0)
         {
             handlingFadeElapsed += Time.deltaTime;
@@ -142,6 +153,40 @@ public sealed class PlayerCombat : NetworkBehaviour
             handlingWeight = Mathf.Lerp(handlingFadeFrom, handlingFadeTo, Mathf.SmoothStep(0f, 1f, t));
             animator.SetLayerWeight(handlingLayer, handlingWeight);
         }
+    }
+
+    private void UpdateAttackFootwork()
+    {
+        if (footworkLayer < 0) return;
+        footworkElapsed += Time.deltaTime;
+        float start, end, offset;
+        switch (Current)
+        {
+            case Phase.Light: start = 8f; end = 15f; offset = 0f; break;
+            case Phase.Light2: start = 5f; end = 11f; offset = 0.5f; break;
+            case Phase.Light3: start = 8f; end = 16f; offset = 0f; break;
+            case Phase.Heavy:
+            case Phase.HeavyRepeat: start = 30f; end = 41f; offset = 0.5f; break;
+            default:
+                footworkWeight = Mathf.MoveTowards(footworkWeight, 0f, Time.deltaTime / 0.08f);
+                animator.SetLayerWeight(footworkLayer, footworkWeight);
+                return;
+        }
+        float frame = footworkElapsed * 30f;
+        float progress = Mathf.InverseLerp(start - 2f, end + 2f, frame);
+        float envelope = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 2f, start + 1f, frame)) *
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end - 1f, end + 3f, frame)));
+        float target = attackFootworkWeight * envelope * footworkTravelRatio;
+        footworkWeight = Mathf.MoveTowards(footworkWeight, target, Time.deltaTime / 0.045f);
+        if (envelope > 0f)
+            animator.Play(FootworkState, footworkLayer, Mathf.Repeat(offset + progress * 0.5f, 1f));
+        animator.SetLayerWeight(footworkLayer, footworkWeight);
+    }
+
+    public void ReportAttackTravel(Vector3 requested, Vector3 actual)
+    {
+        if (requested.sqrMagnitude > 0.00000001f)
+            footworkTravelRatio = Mathf.Clamp01(Vector3.Dot(actual, requested) / requested.sqrMagnitude);
     }
 
     private void LateUpdate()
@@ -440,6 +485,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         bool initial = presented < 0;
         Phase previous = initial ? Phase.Stowed : (Phase)presented;
         presented = (int)Current;
+        footworkElapsed = 0f;
+        footworkTravelRatio = 1f;
         animator.SetBool("WeaponDrawn", WeaponDrawn);
         animator.SetBool("InCombat", InCombat);
         animator.SetInteger("AttackIndex", 0);
