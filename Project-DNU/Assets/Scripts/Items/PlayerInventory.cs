@@ -63,23 +63,46 @@ public class PlayerInventory : NetworkBehaviour
     [SerializeField]
     private List<InventorySlot> items = new();
 
-    private NetworkList<NetworkInventorySlot> networkItems =
+    private NetworkList<NetworkInventorySlot> privateItems =
+        new NetworkList<NetworkInventorySlot>(
+            null,
+            NetworkVariableReadPermission.Owner,
+            NetworkVariableWritePermission.Server
+        );
+
+    private NetworkList<NetworkInventorySlot> sharedItems =
         new NetworkList<NetworkInventorySlot>(
             null,
             NetworkVariableReadPermission.Everyone,
             NetworkVariableWritePermission.Server
         );
 
+    private bool isSharedInventory;
     private bool suppressNetworkCallback;
     private ulong nextStackID = 1;
 
-    public IReadOnlyList<InventorySlot> Items => items;
+    private NetworkList<NetworkInventorySlot> ActiveNetworkList =>
+        isSharedInventory ? sharedItems : privateItems;
+
+    private bool CanReadInventory =>
+        !IsSpawned ||
+        IsServer ||
+        IsOwner ||
+        isSharedInventory;
+
+    public IReadOnlyList<InventorySlot> Items =>
+        CanReadInventory
+            ? (IReadOnlyList<InventorySlot>)items
+            : Array.Empty<InventorySlot>();
 
     private bool CanModifyInventory =>
         !IsSpawned || IsServer;
 
     private void Awake()
     {
+        isSharedInventory =
+            GetComponent<NetworkChest>() != null;
+
         EnsureStackIDs();
     }
 
@@ -111,11 +134,20 @@ public class PlayerInventory : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
-        networkItems.OnListChanged +=
+        isSharedInventory =
+            GetComponent<NetworkChest>() != null;
+
+        ActiveNetworkList.OnListChanged +=
             OnNetworkListChanged;
 
+        if (!CanReadInventory)
+        {
+            items.Clear();
+            return;
+        }
+
         if (IsServer &&
-            networkItems.Count == 0 &&
+            ActiveNetworkList.Count == 0 &&
             items.Count > 0)
         {
             EnsureStackIDs();
@@ -129,8 +161,29 @@ public class PlayerInventory : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
-        networkItems.OnListChanged -=
+        ActiveNetworkList.OnListChanged -=
             OnNetworkListChanged;
+
+        if (!IsServer && !isSharedInventory)
+        {
+            items.Clear();
+        }
+    }
+
+    public override void OnGainedOwnership()
+    {
+        if (IsSpawned && !isSharedInventory)
+        {
+            RebuildFromNetworkList();
+        }
+    }
+
+    public override void OnLostOwnership()
+    {
+        if (!IsServer && !isSharedInventory)
+        {
+            items.Clear();
+        }
     }
 
     private ItemData FindItem(string itemID)
@@ -154,6 +207,12 @@ public class PlayerInventory : NetworkBehaviour
         if (suppressNetworkCallback)
             return;
 
+        if (!CanReadInventory)
+        {
+            items.Clear();
+            return;
+        }
+
         RebuildFromNetworkList();
     }
 
@@ -164,7 +223,11 @@ public class PlayerInventory : NetworkBehaviour
 
         items.Clear();
 
-        foreach (NetworkInventorySlot slot in networkItems)
+        if (!CanReadInventory)
+            return;
+
+        foreach (NetworkInventorySlot slot
+                 in ActiveNetworkList)
         {
             ItemData item =
                 FindItem(slot.ItemID.ToString());
@@ -202,6 +265,9 @@ public class PlayerInventory : NetworkBehaviour
 
         EnsureStackIDs();
 
+        NetworkList<NetworkInventorySlot> targetList =
+            ActiveNetworkList;
+
         suppressNetworkCallback = true;
 
         try
@@ -224,27 +290,27 @@ public class PlayerInventory : NetworkBehaviour
                         slot.quantity
                     );
 
-                if (networkIndex < networkItems.Count)
+                if (networkIndex < targetList.Count)
                 {
-                    if (!networkItems[networkIndex]
+                    if (!targetList[networkIndex]
                         .Equals(updatedSlot))
                     {
-                        networkItems[networkIndex] =
+                        targetList[networkIndex] =
                             updatedSlot;
                     }
                 }
                 else
                 {
-                    networkItems.Add(updatedSlot);
+                    targetList.Add(updatedSlot);
                 }
 
                 networkIndex++;
             }
 
-            while (networkItems.Count > networkIndex)
+            while (targetList.Count > networkIndex)
             {
-                networkItems.RemoveAt(
-                    networkItems.Count - 1
+                targetList.RemoveAt(
+                    targetList.Count - 1
                 );
             }
         }
@@ -369,7 +435,8 @@ public class PlayerInventory : NetworkBehaviour
 
     public int GetItemCount(ItemData item)
     {
-        if (item == null)
+        if (!CanReadInventory ||
+            item == null)
             return 0;
 
         int total = 0;
@@ -392,7 +459,8 @@ public class PlayerInventory : NetworkBehaviour
     {
         result = null;
 
-        if (stackID == 0)
+        if (!CanReadInventory ||
+            stackID == 0)
             return false;
 
         foreach (InventorySlot slot in items)
