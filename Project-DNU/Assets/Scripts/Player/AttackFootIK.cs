@@ -35,6 +35,9 @@ public sealed class AttackFootIK : MonoBehaviour
     private Quaternion lastLeftRotation, lastRightRotation;
     private bool pivotActive, pivotLeft;
     private float pivotElapsed;
+    private Transform leftHip, rightHip, leftKnee, rightKnee;
+    private float leftReach, rightReach;
+    private bool leftRecovered, rightRecovered;
     private Vector3 pivotStart, pivotEnd;
     private Quaternion pivotStartRotation, pivotEndRotation;
     private readonly RaycastHit[] obstacleHits = new RaycastHit[32];
@@ -44,6 +47,12 @@ public sealed class AttackFootIK : MonoBehaviour
         animator = source;
         root = playerRoot;
         movement = playerMovement;
+        leftHip = source.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+        rightHip = source.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+        leftKnee = source.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+        rightKnee = source.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+        leftReach = LegLength(leftHip, leftKnee, source.GetBoneTransform(HumanBodyBones.LeftFoot));
+        rightReach = LegLength(rightHip, rightKnee, source.GetBoneTransform(HumanBodyBones.RightFoot));
     }
 
     public void SetStep(int attackPhase, float stepProgress, float blend, bool leadLeft, float distance, float lift, float engage)
@@ -117,6 +126,7 @@ public sealed class AttackFootIK : MonoBehaviour
             stanceHeading = root.rotation;
             stanceWidth = Mathf.Clamp(Vector3.Dot(rightAnchor - leftAnchor, root.right), 0.16f, 0.38f);
             leftLocked = rightLocked = false;
+            leftRecovered = rightRecovered = false;
             stepDirection = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
             allowedDistance = stepDistance;
             CharacterController controller = root.GetComponent<CharacterController>();
@@ -215,8 +225,9 @@ public sealed class AttackFootIK : MonoBehaviour
         Quaternion lr = Quaternion.Slerp(leftRotation, leftLandingRotation, lp);
         Quaternion rr = Quaternion.Slerp(rightRotation, rightLandingRotation, rp);
         float ll = Mathf.Sin(lp * Mathf.PI) * lift, rl = Mathf.Sin(rp * Mathf.PI) * lift;
-        if (lp >= 0.999f && rp >= 0.999f)
-            Pivot(ref lt, ref rt, ref lr, ref rr, ref ll, ref rl, dt);
+        if (leftRecovered) { lt = leftLanding; lr = leftLandingRotation; ll = 0f; }
+        if (rightRecovered) { rt = rightLanding; rr = rightLandingRotation; rl = 0f; }
+        Pivot(ref lt, ref rt, ref lr, ref rr, ref ll, ref rl, lp, rp, dt);
         Constrain(ref lt, ref lr, leftHeight, ll);
         Constrain(ref rt, ref rr, rightHeight, rl);
         float lower = Mathf.Clamp(Mathf.Min(lt.y - l.y, rt.y - r.y), -0.12f, 0f);
@@ -246,16 +257,22 @@ public sealed class AttackFootIK : MonoBehaviour
     }
 
     private void Pivot(ref Vector3 l, ref Vector3 r, ref Quaternion lr, ref Quaternion rr,
-        ref float ll, ref float rl, float dt)
+        ref float ll, ref float rl, float lp, float rp, float dt)
     {
-        if (!pivotActive && Vector3.Dot(r - l, root.right) < stanceWidth * 0.65f && desiredWeight > 0.35f)
+        float leftStrain = Strain(leftHip, leftReach, l);
+        float rightStrain = Strain(rightHip, rightReach, r);
+        bool emergency = Mathf.Max(leftStrain, rightStrain) > 0.91f;
+        bool crossed = lp >= 0.999f && rp >= 0.999f && Vector3.Dot(r - l, root.right) < stanceWidth * 0.65f;
+        if (!pivotActive && (emergency || crossed) && desiredWeight > 0.15f)
         {
-            pivotLeft = Vector3.Dot(l - root.position, root.right) > -stanceWidth * 0.25f;
+            pivotLeft = emergency ? leftStrain >= rightStrain : Vector3.Dot(l - root.position, root.right) > -stanceWidth * 0.25f;
             pivotStart = pivotLeft ? l : r;
             pivotStartRotation = pivotLeft ? lr : rr;
-            Vector3 support = pivotLeft ? r : l;
-            pivotEnd = support + root.right * (pivotLeft ? -stanceWidth : stanceWidth);
+            Transform hip = pivotLeft ? leftHip : rightHip;
+            pivotEnd = hip != null ? hip.position : root.position + root.right * (pivotLeft ? -stanceWidth * 0.5f : stanceWidth * 0.5f);
+            pivotEnd += root.forward * 0.08f;
             pivotEnd.y = pivotStart.y;
+            if (Ground(pivotEnd, out RaycastHit ground)) pivotEnd.y = ground.point.y + (pivotLeft ? leftHeight : rightHeight);
             pivotEndRotation = Quaternion.AngleAxis(Vector3.SignedAngle(captureHeading * Vector3.forward, root.forward, Vector3.up), Vector3.up) * (pivotLeft ? leftRotation : rightRotation);
             pivotElapsed = 0f;
             pivotActive = true;
@@ -270,8 +287,8 @@ public sealed class AttackFootIK : MonoBehaviour
         else { r = point; rr = rotation; rl = Mathf.Sin(t * Mathf.PI) * 0.07f; }
         if (t >= 1f)
         {
-            if (pivotLeft) { leftLanding = pivotEnd - leftCorrection; leftLandingRotation = pivotEndRotation; }
-            else { rightLanding = pivotEnd - rightCorrection; rightLandingRotation = pivotEndRotation; }
+            if (pivotLeft) { leftLanding = pivotEnd; leftLandingRotation = pivotEndRotation; leftLocked = leftRecovered = true; }
+            else { rightLanding = pivotEnd; rightLandingRotation = pivotEndRotation; rightLocked = rightRecovered = true; }
             pivotActive = false;
         }
     }
@@ -304,10 +321,28 @@ public sealed class AttackFootIK : MonoBehaviour
         rotation = Quaternion.FromToRotation(up, hit.normal) * rotation;
     }
 
+    private static float LegLength(Transform hip, Transform knee, Transform foot)
+    {
+        return hip != null && knee != null && foot != null ? Vector3.Distance(hip.position, knee.position) + Vector3.Distance(knee.position, foot.position) : 0f;
+    }
+
+    private static float Strain(Transform hip, float reach, Vector3 point)
+    {
+        return hip != null && reach > 0.01f ? Vector3.Distance(hip.position, point) / reach : 0f;
+    }
+
     private void Apply(AvatarIKGoal goal, Vector3 point, Quaternion rotation)
     {
         animator.SetIKPositionWeight(goal, weight);
         animator.SetIKRotationWeight(goal, weight * 0.65f);
+        bool left = goal == AvatarIKGoal.LeftFoot;
+        Transform hip = left ? leftHip : rightHip;
+        float reach = left ? leftReach : rightReach;
+        if (hip != null && reach > 0.01f)
+        {
+            Vector3 delta = point - hip.position;
+            point = hip.position + Vector3.ClampMagnitude(delta, reach * 0.98f);
+        }
         animator.SetIKPosition(goal, point);
         animator.SetIKRotation(goal, rotation);
     }
