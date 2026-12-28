@@ -17,6 +17,20 @@ public sealed class CombatHealth : NetworkBehaviour
             NetworkVariableWritePermission.Server);
 
     private float offlineHealth;
+    [SerializeField, Min(0f)] private float trainingRegenerationPerSecond = 5f;
+    private float trainingRegenClock;
+    private bool trainingDummy;
+
+    private void Update()
+    {
+        if (!trainingDummy || trainingRegenerationPerSecond <= 0f || !CanModifyHealth()) return;
+        if (CurrentHealth >= MaxHealth) { trainingRegenClock = 0f; return; }
+        trainingRegenClock += Time.deltaTime;
+        if (trainingRegenClock < 0.2f) return;
+        float amount = trainingRegenerationPerSecond * trainingRegenClock;
+        trainingRegenClock = 0f;
+        SetHealth(CurrentHealth + amount);
+    }
 
     public float MaxHealth => maxHealth;
 
@@ -35,6 +49,7 @@ public sealed class CombatHealth : NetworkBehaviour
     private void Awake()
     {
         offlineHealth = maxHealth;
+        trainingDummy = GetComponent<PlayerMovement>() == null && gameObject.name.StartsWith("PF_CombatDummy", StringComparison.Ordinal);
     }
 
     public override void OnNetworkSpawn()
