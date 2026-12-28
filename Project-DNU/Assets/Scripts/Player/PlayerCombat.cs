@@ -173,11 +173,12 @@ public sealed class PlayerCombat : NetworkBehaviour
                 return;
         }
         float frame = footworkElapsed * 30f;
-        float progress = Mathf.InverseLerp(start - 2f, end + 2f, frame);
-        float envelope = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 2f, start + 1f, frame)) *
-            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end - 1f, end + 3f, frame)));
+        // Faster half-stride, with a wider pose envelope independent of clip sampling.
+        float progress = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 1f, end - 1f, frame));
+        float envelope = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 4f, start + 1f, frame)) *
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end - 1f, end + 5f, frame)));
         float target = attackFootworkWeight * envelope * footworkTravelRatio;
-        footworkWeight = Mathf.MoveTowards(footworkWeight, target, Time.deltaTime / 0.045f);
+        footworkWeight = Mathf.Lerp(footworkWeight, target, 1f - Mathf.Exp(-Time.deltaTime / 0.035f));
         if (envelope > 0f)
             animator.Play(FootworkState, footworkLayer, Mathf.Repeat(offset + progress * 0.5f, 1f));
         animator.SetLayerWeight(footworkLayer, footworkWeight);
