@@ -1,6 +1,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using Unity.Netcode;
 using Unity.Collections;
@@ -63,8 +64,16 @@ public class PlayerInventory : NetworkBehaviour
     [SerializeField]
     private List<InventorySlot> items = new();
 
+    private const int MaxItemIDBytes = 61;
+
+    private readonly UTF8Encoding strictUTF8 =
+        new UTF8Encoding(false, true);
+
     private readonly Dictionary<string, ItemData>
         itemRegistry = new(StringComparer.Ordinal);
+
+    private readonly HashSet<string>
+        duplicateIDs = new(StringComparer.Ordinal);
 
     private NetworkList<NetworkInventorySlot> privateItems =
         new NetworkList<NetworkInventorySlot>(
@@ -82,6 +91,8 @@ public class PlayerInventory : NetworkBehaviour
 
     private bool isSharedInventory;
     private bool suppressNetworkCallback;
+    private bool networkDataInvalid;
+
     private ulong nextStackID = 1;
 
     private NetworkList<NetworkInventorySlot> ActiveNetworkList =>
@@ -99,7 +110,8 @@ public class PlayerInventory : NetworkBehaviour
             : Array.Empty<InventorySlot>();
 
     private bool CanModifyInventory =>
-        !IsSpawned || IsServer;
+        (!IsSpawned || IsServer) &&
+        !networkDataInvalid;
 
     private void Awake()
     {
@@ -108,36 +120,176 @@ public class PlayerInventory : NetworkBehaviour
 
         BuildItemRegistry();
         EnsureStackIDs();
+        ValidateStoredItems();
+    }
+
+    private bool IsValidItemID(string itemID)
+    {
+        if (string.IsNullOrWhiteSpace(itemID))
+            return false;
+
+        if (itemID != itemID.Trim())
+            return false;
+
+        if (itemID.IndexOf('\0') >= 0)
+            return false;
+
+        try
+        {
+            return strictUTF8.GetByteCount(itemID)
+                <= MaxItemIDBytes;
+        }
+        catch (EncoderFallbackException)
+        {
+            return false;
+        }
     }
 
     private void BuildItemRegistry()
     {
         itemRegistry.Clear();
+        duplicateIDs.Clear();
 
         foreach (ItemData entry in itemCatalog)
         {
             if (entry == null)
-                continue;
-
-            if (string.IsNullOrWhiteSpace(entry.itemID))
-                continue;
-
-            if (!itemRegistry.ContainsKey(entry.itemID))
             {
-                itemRegistry.Add(entry.itemID, entry);
+                Debug.LogWarning(
+                    "[DNU Inventory] Null catalog entry.",
+                    this
+                );
+
+                continue;
             }
+
+            if (!IsValidItemID(entry.itemID))
+            {
+                Debug.LogError(
+                    $"[DNU Inventory] Invalid Item ID: " +
+                    $"{entry.itemName}",
+                    this
+                );
+
+                continue;
+            }
+
+            string id = entry.itemID;
+
+            if (duplicateIDs.Contains(id))
+                continue;
+
+            if (itemRegistry.ContainsKey(id))
+            {
+                itemRegistry.Remove(id);
+                duplicateIDs.Add(id);
+
+                Debug.LogError(
+                    $"[DNU Inventory] Duplicate Item ID: {id}",
+                    this
+                );
+
+                continue;
+            }
+
+            itemRegistry.Add(id, entry);
         }
     }
 
     private ItemData FindItem(string itemID)
     {
-        if (string.IsNullOrWhiteSpace(itemID))
+        if (!IsValidItemID(itemID))
             return null;
 
-        return itemRegistry.TryGetValue(
-            itemID,
-            out ItemData item
-        ) ? item : null;
+        if (!itemRegistry.TryGetValue(
+            itemID, out ItemData item))
+            return null;
+
+        if (item == null || item.itemID != itemID)
+            return null;
+
+        return item;
+    }
+
+    private bool IsRegisteredItem(ItemData item)
+    {
+        if (item == null)
+            return false;
+
+        if (!IsValidItemID(item.itemID))
+            return false;
+
+        return FindItem(item.itemID) == item;
+    }
+
+    private bool ValidateItem(ItemData item)
+    {
+        if (item == null)
+        {
+            Debug.LogWarning(
+                "[DNU Inventory] ItemData is null.",
+                this
+            );
+
+            return false;
+        }
+
+        if (!IsValidItemID(item.itemID))
+        {
+            Debug.LogWarning(
+                $"[DNU Inventory] Rejected invalid Item ID: " +
+                $"{item.itemName}",
+                this
+            );
+
+            return false;
+        }
+
+        if (duplicateIDs.Contains(item.itemID))
+        {
+            Debug.LogWarning(
+                $"[DNU Inventory] Rejected duplicate Item ID: " +
+                $"{item.itemID}",
+                this
+            );
+
+            return false;
+        }
+
+        if (!IsRegisteredItem(item))
+        {
+            Debug.LogWarning(
+                $"[DNU Inventory] Item is not registered: " +
+                $"{item.itemID}",
+                this
+            );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private bool ValidateStoredItems()
+    {
+        foreach (InventorySlot slot in items)
+        {
+            if (slot == null ||
+                slot.quantity <= 0 ||
+                slot.stackID == 0)
+            {
+                Debug.LogError(
+                    "[DNU Inventory] Invalid inventory slot.",
+                    this
+                );
+
+                return false;
+            }
+
+            if (!ValidateItem(slot.item))
+                return false;
+        }
+
+        return true;
     }
 
     private ulong AllocateStackID()
@@ -171,6 +323,8 @@ public class PlayerInventory : NetworkBehaviour
         isSharedInventory =
             GetComponent<NetworkChest>() != null;
 
+        networkDataInvalid = false;
+
         ActiveNetworkList.OnListChanged +=
             OnNetworkListChanged;
 
@@ -185,6 +339,17 @@ public class PlayerInventory : NetworkBehaviour
             items.Count > 0)
         {
             EnsureStackIDs();
+
+            if (!ValidateStoredItems())
+            {
+                Debug.LogError(
+                    "[DNU Inventory] Initial sync blocked.",
+                    this
+                );
+
+                return;
+            }
+
             SyncToNetworkList();
         }
         else
@@ -241,6 +406,7 @@ public class PlayerInventory : NetworkBehaviour
             return;
 
         items.Clear();
+        networkDataInvalid = false;
 
         if (!CanReadInventory)
             return;
@@ -251,19 +417,20 @@ public class PlayerInventory : NetworkBehaviour
             ItemData item =
                 FindItem(slot.ItemID.ToString());
 
-            if (item == null)
+            if (item == null ||
+                slot.Quantity <= 0 ||
+                slot.StackID == 0)
             {
+                networkDataInvalid = true;
+
                 Debug.LogError(
-                    "[DNU Inventory] Missing ItemData: " +
-                    slot.ItemID
+                    "[DNU Inventory] Invalid network slot: " +
+                    slot.ItemID,
+                    this
                 );
 
                 continue;
             }
-
-            if (slot.Quantity <= 0 ||
-                slot.StackID == 0)
-                continue;
 
             items.Add(new InventorySlot
             {
@@ -279,10 +446,15 @@ public class PlayerInventory : NetworkBehaviour
 
     private void SyncToNetworkList()
     {
-        if (!IsSpawned || !IsServer)
+        if (!IsSpawned ||
+            !IsServer ||
+            networkDataInvalid)
             return;
 
         EnsureStackIDs();
+
+        if (!ValidateStoredItems())
+            return;
 
         NetworkList<NetworkInventorySlot> targetList =
             ActiveNetworkList;
@@ -295,13 +467,6 @@ public class PlayerInventory : NetworkBehaviour
 
             foreach (InventorySlot slot in items)
             {
-                if (slot == null ||
-                    slot.item == null ||
-                    string.IsNullOrWhiteSpace(
-                        slot.item.itemID) ||
-                    slot.quantity <= 0)
-                    continue;
-
                 NetworkInventorySlot updatedSlot =
                     new NetworkInventorySlot(
                         slot.stackID,
@@ -343,9 +508,13 @@ public class PlayerInventory : NetworkBehaviour
         ItemData item,
         int quantity)
     {
-        if (!CanModifyInventory ||
-            item == null ||
-            quantity <= 0)
+        if (!CanModifyInventory || quantity <= 0)
+            return false;
+
+        if (!ValidateItem(item))
+            return false;
+
+        if (!ValidateStoredItems())
             return false;
 
         long remaining = quantity;
@@ -358,8 +527,7 @@ public class PlayerInventory : NetworkBehaviour
         {
             foreach (InventorySlot slot in items)
             {
-                if (slot == null ||
-                    slot.item != item)
+                if (slot.item != item)
                     continue;
 
                 remaining -= Mathf.Max(
@@ -384,16 +552,6 @@ public class PlayerInventory : NetworkBehaviour
         if (!CanAddItem(item, quantity))
             return false;
 
-        if (IsSpawned &&
-            string.IsNullOrWhiteSpace(item.itemID))
-        {
-            Debug.LogError(
-                "[DNU Inventory] Networked items require an Item ID."
-            );
-
-            return false;
-        }
-
         int remaining = quantity;
 
         int stackLimit = item.stackable
@@ -404,8 +562,7 @@ public class PlayerInventory : NetworkBehaviour
         {
             foreach (InventorySlot slot in items)
             {
-                if (slot == null ||
-                    slot.item != item)
+                if (slot.item != item)
                     continue;
 
                 int space = Mathf.Max(
@@ -455,7 +612,7 @@ public class PlayerInventory : NetworkBehaviour
     public int GetItemCount(ItemData item)
     {
         if (!CanReadInventory ||
-            item == null)
+            !IsRegisteredItem(item))
             return 0;
 
         int total = 0;
@@ -478,8 +635,7 @@ public class PlayerInventory : NetworkBehaviour
     {
         result = null;
 
-        if (!CanReadInventory ||
-            stackID == 0)
+        if (!CanReadInventory || stackID == 0)
             return false;
 
         foreach (InventorySlot slot in items)
@@ -488,7 +644,7 @@ public class PlayerInventory : NetworkBehaviour
                 slot.stackID != stackID)
                 continue;
 
-            if (slot.item == null ||
+            if (!IsRegisteredItem(slot.item) ||
                 slot.quantity <= 0)
                 return false;
 
@@ -506,16 +662,18 @@ public class PlayerInventory : NetworkBehaviour
     {
         if (!CanModifyInventory ||
             stackID == 0 ||
-            item == null ||
             quantity <= 0)
+            return false;
+
+        if (!ValidateItem(item) ||
+            !ValidateStoredItems())
             return false;
 
         for (int i = 0; i < items.Count; i++)
         {
             InventorySlot slot = items[i];
 
-            if (slot == null ||
-                slot.stackID != stackID)
+            if (slot.stackID != stackID)
                 continue;
 
             if (slot.item != item ||
@@ -546,8 +704,11 @@ public class PlayerInventory : NetworkBehaviour
         int quantity)
     {
         if (!CanModifyInventory ||
-            item == null ||
             quantity <= 0)
+            return false;
+
+        if (!ValidateItem(item) ||
+            !ValidateStoredItems())
             return false;
 
         if (GetItemCount(item) < quantity)
@@ -559,8 +720,7 @@ public class PlayerInventory : NetworkBehaviour
         {
             InventorySlot slot = items[i];
 
-            if (slot == null ||
-                slot.item != item)
+            if (slot.item != item)
                 continue;
 
             int amount = Mathf.Min(
