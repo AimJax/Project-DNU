@@ -161,20 +161,21 @@ public sealed class PlayerCombat : NetworkBehaviour
         footworkElapsed += Time.deltaTime;
         float start, end;
         bool left;
+        float distance, lift, engage;
         switch (Current)
         {
-            case Phase.Light: start = 8f; end = 15f; left = true; break;
-            case Phase.Light2: start = 5f; end = 11f; left = false; break;
-            case Phase.Light3: start = 8f; end = 16f; left = true; break;
+            case Phase.Light: start = 8f; end = 15f; left = true; distance = 0.35f; lift = 0.09f; engage = 0.05f; break;
+            case Phase.Light2: start = 5f; end = 11f; left = false; distance = 0.25f; lift = 0.08f; engage = 0.04f; break;
+            case Phase.Light3: start = 8f; end = 16f; left = true; distance = 0.45f; lift = 0.11f; engage = 0.05f; break;
             case Phase.Heavy:
-            case Phase.HeavyRepeat: start = 30f; end = 41f; left = false; break;
-            default: footIK.SetStep(-1, 0f, 0f, false); return;
+            case Phase.HeavyRepeat: start = 30f; end = 41f; left = false; distance = 0.60f; lift = 0.12f; engage = 0.10f; break;
+            default: footIK.SetStep(-1, 0f, 0f, false, 0f, 0f, 0.10f); return;
         }
         float frame = motionPhase == (int)Current && (Offline || IsOwner)
             ? motionProgress + Time.deltaTime * 30f : footworkElapsed * 30f;
         footIK.SetStep((int)Current, Mathf.InverseLerp(start - 2f, end + 2f, frame),
             Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 5f, start - 1f, frame)) *
-            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end + 2f, end + 8f, frame))), left);
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end + 2f, end + 8f, frame))), left, distance, lift, engage);
     }
 
     private void LateUpdate()

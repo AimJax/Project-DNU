@@ -16,6 +16,10 @@ public sealed class AttackFootIK : MonoBehaviour
     private Quaternion leftRotation, rightRotation;
     private float leftHeight, rightHeight;
     private float pelvisOffset;
+    private float stepDistance, stepLift, engageTime = 0.10f;
+    private Vector3 stepDirection, lastLeft, lastRight;
+    private float allowedDistance;
+    private readonly RaycastHit[] obstacleHits = new RaycastHit[32];
 
     public void Initialize(Animator source, Transform playerRoot, PlayerMovement playerMovement)
     {
@@ -24,12 +28,18 @@ public sealed class AttackFootIK : MonoBehaviour
         movement = playerMovement;
     }
 
-    public void SetStep(int attackPhase, float stepProgress, float blend, bool leadLeft)
+    public void SetStep(int attackPhase, float stepProgress, float blend, bool leadLeft, float distance, float lift, float engage)
     {
         phase = attackPhase;
         progress = stepProgress;
         desiredWeight = blend;
         leftLead = leadLeft;
+        if (attackPhase >= 0)
+        {
+            stepDistance = distance;
+            stepLift = lift;
+            engageTime = engage;
+        }
     }
 
     private bool Ground(Vector3 point, out RaycastHit best)
@@ -65,17 +75,35 @@ public sealed class AttackFootIK : MonoBehaviour
         if (phase >= 0 && target > 0.001f && (!captured || capturedPhase != phase))
         {
             // Reuse the last solved contacts across rapid attack changes.
-            leftAnchor = captured && weight > 0.01f ? leftAnchor : l;
-            rightAnchor = captured && weight > 0.01f ? rightAnchor : r;
+            leftAnchor = captured && weight > 0.01f ? lastLeft : l;
+            rightAnchor = captured && weight > 0.01f ? lastRight : r;
             leftRotation = animator.GetIKRotation(AvatarIKGoal.LeftFoot);
             rightRotation = animator.GetIKRotation(AvatarIKGoal.RightFoot);
             leftHeight = FootHeight(l);
             rightHeight = FootHeight(r);
             origin = root.position;
+            stepDirection = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
+            allowedDistance = stepDistance;
+            CharacterController controller = root.GetComponent<CharacterController>();
+            if (controller != null)
+            {
+                Vector3 center = root.TransformPoint(controller.center);
+                float radius = Mathf.Max(0.02f, controller.radius - controller.skinWidth);
+                float half = Mathf.Max(0f, controller.height * 0.5f - controller.radius);
+                int count = Physics.CapsuleCastNonAlloc(center + Vector3.up * half, center - Vector3.up * half,
+                    radius, stepDirection, obstacleHits, stepDistance, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; i++)
+                {
+                    RaycastHit hit = obstacleHits[i];
+                    if (hit.collider == null || hit.collider.transform.IsChildOf(root) ||
+                        Vector3.Dot(hit.normal, Vector3.up) > 0.65f) continue;
+                    allowedDistance = Mathf.Min(allowedDistance, Mathf.Max(0f, hit.distance - 0.02f));
+                }
+            }
             captured = true;
             capturedPhase = phase;
         }
-        weight = Mathf.MoveTowards(weight, target, dt / 0.10f);
+        weight = Mathf.MoveTowards(weight, target, dt / (target > weight ? Mathf.Max(0.01f, engageTime) : 0.12f));
         if (!captured || weight <= 0.001f)
         {
             captured = false;
@@ -93,15 +121,20 @@ public sealed class AttackFootIK : MonoBehaviour
         float trail = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.45f, 1f, progress));
         float lp = leftLead ? lead : trail;
         float rp = leftLead ? trail : lead;
-        Vector3 lt = leftAnchor + travel * lp;
-        Vector3 rt = rightAnchor + travel * rp;
-        float lift = Mathf.Min(0.12f, travel.magnitude * 0.35f);
+        // Heavy retains its proven displacement-driven trajectory. Light attacks use fixed landing targets.
+        bool heavy = stepDistance >= 0.59f;
+        Vector3 stride = heavy ? travel : stepDirection * allowedDistance;
+        Vector3 lt = leftAnchor + stride * lp;
+        Vector3 rt = rightAnchor + stride * rp;
+        float lift = heavy ? Mathf.Min(0.12f, travel.magnitude * 0.35f) : stepLift * Mathf.Clamp01(allowedDistance / Mathf.Max(0.01f, stepDistance));
         Quaternion lr = leftRotation, rr = rightRotation;
         Constrain(ref lt, ref lr, leftHeight, Mathf.Sin(lp * Mathf.PI) * lift);
         Constrain(ref rt, ref rr, rightHeight, Mathf.Sin(rp * Mathf.PI) * lift);
         float lower = Mathf.Clamp(Mathf.Min(lt.y - l.y, rt.y - r.y), -0.12f, 0f);
         pelvisOffset = Mathf.MoveTowards(pelvisOffset, lower * weight, dt * 0.8f);
         animator.bodyPosition += Vector3.up * pelvisOffset;
+        lastLeft = Vector3.Lerp(l, lt, weight);
+        lastRight = Vector3.Lerp(r, rt, weight);
         Apply(AvatarIKGoal.LeftFoot, lt, lr);
         Apply(AvatarIKGoal.RightFoot, rt, rr);
     }
