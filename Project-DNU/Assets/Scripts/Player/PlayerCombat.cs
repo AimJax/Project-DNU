@@ -162,11 +162,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (Offline || (IsSpawned && IsServer))
             Accept(action);
         else if (IsSpawned && IsOwner)
-            RequestCombatServerRpc(action);
+            RequestCombatRpc(action);
     }
 
-    [ServerRpc(RequireOwnership = true)]
-    private void RequestCombatServerRpc(byte action)
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void RequestCombatRpc(byte action)
     {
         Accept(action);
     }
