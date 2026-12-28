@@ -61,6 +61,19 @@ public sealed class PlayerCombat : NetworkBehaviour
     private bool Handling => Current == Phase.Drawing || Current == Phase.Stowing || Current == Phase.ExitCombat;
     private int handlingLayer = -1;
     private float handlingWeight;
+    private float handlingFadeFrom;
+    private float handlingFadeTo;
+    private float handlingFadeElapsed;
+    private float handlingFadeDuration = 0.15f;
+    private Phase lastHandlingPhase;
+
+    private void FadeHandling(float target, float duration)
+    {
+        handlingFadeFrom = handlingWeight;
+        handlingFadeTo = target;
+        handlingFadeElapsed = 0f;
+        handlingFadeDuration = Mathf.Max(0.001f, duration);
+    }
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed && Current != Phase.Ready;
     public bool InCombat => Current == Phase.Ready || Current == Phase.Light || Current == Phase.Heavy ||
         Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3;
@@ -124,7 +137,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         PresentPhase();
         if (handlingLayer >= 0)
         {
-            handlingWeight = Mathf.MoveTowards(handlingWeight, Handling ? 1f : 0f, Time.deltaTime / 0.08f);
+            handlingFadeElapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(handlingFadeElapsed / handlingFadeDuration);
+            handlingWeight = Mathf.Lerp(handlingFadeFrom, handlingFadeTo, Mathf.SmoothStep(0f, 1f, t));
             animator.SetLayerWeight(handlingLayer, handlingWeight);
         }
     }
@@ -407,12 +422,32 @@ public sealed class PlayerCombat : NetworkBehaviour
         animator.ResetTrigger("DrawWeapon");
         animator.ResetTrigger("QuickDraw");
         animator.ResetTrigger("StowWeapon");
+        if (handlingLayer >= 0 && !Handling)
+        {
+            if (MovementCommitted)
+            {
+                // Never let the handling overlay override a committed attack.
+                handlingWeight = 0f;
+                FadeHandling(0f, 0.001f);
+                animator.SetLayerWeight(handlingLayer, 0f);
+            }
+            else
+            {
+                FadeHandling(0f, lastHandlingPhase == Phase.Drawing ? 0.22f : 0.25f);
+            }
+        }
         if (Handling && handlingLayer >= 0)
         {
+            lastHandlingPhase = Current;
+            FadeHandling(1f, Current == Phase.ExitCombat ? 0.18f : 0.15f);
             string overlay = Current == Phase.Drawing ? "NormalDraw" : Current == Phase.Stowing ? "StowWeapon" : "ExitCombat";
             string baseState = Current == Phase.Stowing ? "Base Layer.Locomotion" : "Base Layer.ShortswordHandling.RelaxedLocomotion";
-            BlendLocomotion(Animator.StringToHash(baseState), 0.12f);
-            animator.Play(Animator.StringToHash("Weapon Handling." + overlay), handlingLayer, 0f);
+            BlendLocomotion(Animator.StringToHash(baseState), Current == Phase.ExitCombat ? 0.18f : 0.15f);
+            int overlayState = Animator.StringToHash("Weapon Handling." + overlay);
+            if (handlingWeight > 0.001f)
+                animator.CrossFadeInFixedTime(overlayState, 0.10f, handlingLayer, 0f);
+            else
+                animator.Play(overlayState, handlingLayer, 0f);
             return;
         }
         string state;
