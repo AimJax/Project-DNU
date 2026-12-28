@@ -645,7 +645,14 @@ public class PlayerMovement : MonoBehaviour
 
         Vector3 facing = CombatMovementActive ? forward : direction;
 
-        if (!movementLocked && facing.sqrMagnitude > 0.01f)
+        float attackTurn = combat != null && movementLocked && !recovering &&
+            !IsPostureTransitioning && fullyStanding && wasGrounded ? combat.AttackTurnSpeed : 0f;
+        if (attackTurn > 0f && forward.sqrMagnitude > 0.01f)
+        {
+            transform.rotation = Quaternion.RotateTowards(transform.rotation,
+                Quaternion.LookRotation(forward), attackTurn * deltaTime);
+        }
+        else if (!movementLocked && facing.sqrMagnitude > 0.01f)
         {
             Quaternion targetRotation =
                 Quaternion.LookRotation(facing);

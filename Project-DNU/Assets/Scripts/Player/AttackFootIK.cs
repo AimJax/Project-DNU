@@ -23,6 +23,8 @@ public sealed class AttackFootIK : MonoBehaviour
     private Quaternion finalLeftRotation, finalRightRotation;
     private bool hasTargets;
     private bool releasing;
+    private Quaternion captureHeading;
+    private float turnRelease = 1f;
     private readonly RaycastHit[] obstacleHits = new RaycastHit[32];
 
     public void Initialize(Animator source, Transform playerRoot, PlayerMovement playerMovement)
@@ -85,7 +87,7 @@ public sealed class AttackFootIK : MonoBehaviour
         float target = local && !movement.IsPhysicallyGrounded ? 0f : desiredWeight;
         Vector3 l = animator.GetIKPosition(AvatarIKGoal.LeftFoot);
         Vector3 r = animator.GetIKPosition(AvatarIKGoal.RightFoot);
-        if (phase >= 0 && target > 0.001f && (!captured || capturedPhase != phase))
+        if (phase >= 0 && target > 0.001f && (capturedPhase != phase || (!captured && turnRelease > 0.001f)))
         {
             // Reuse the last solved contacts across rapid attack changes.
             leftAnchor = captured && weight > 0.01f ? lastLeft : l;
@@ -95,6 +97,8 @@ public sealed class AttackFootIK : MonoBehaviour
             leftHeight = FootHeight(l);
             rightHeight = FootHeight(r);
             origin = root.position;
+            captureHeading = root.rotation;
+            turnRelease = 1f;
             stepDirection = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
             allowedDistance = stepDistance;
             CharacterController controller = root.GetComponent<CharacterController>();
@@ -117,12 +121,20 @@ public sealed class AttackFootIK : MonoBehaviour
             capturedPhase = phase;
             hasTargets = false;
         }
+        // A large pivot cannot safely retain the old world-space stance.
+        // Release IK progressively instead of twisting planted knees or moving anchors backward.
+        if (captured)
+        {
+            float yaw = Quaternion.Angle(captureHeading, root.rotation);
+            turnRelease = Mathf.Min(turnRelease, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(15f, 55f, yaw)));
+            target *= turnRelease;
+        }
         weight = Mathf.MoveTowards(weight, target, dt / (target > weight ? Mathf.Max(0.01f, engageTime) : 0.12f));
         if (!captured || weight <= 0.001f)
         {
             captured = false;
             hasTargets = false;
-            capturedPhase = -1;
+            if (phase < 0) { capturedPhase = -1; turnRelease = 1f; }
             pelvisOffset = 0f;
             animator.SetIKPositionWeight(AvatarIKGoal.LeftFoot, 0f);
             animator.SetIKPositionWeight(AvatarIKGoal.RightFoot, 0f);

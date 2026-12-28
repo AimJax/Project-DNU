@@ -58,6 +58,26 @@ public sealed class PlayerCombat : NetworkBehaviour
     public bool WeaponDrawn => Current != Phase.Stowed && Current != Phase.Drawing &&
         Current != Phase.QuickLight && Current != Phase.QuickHeavy;
     public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat;
+    public float AttackTurnSpeed
+    {
+        get
+        {
+            float frame = footworkElapsed * 30f;
+            switch (Current)
+            {
+                case Phase.QuickLight:
+                case Phase.QuickHeavy:
+                case Phase.Recovery:
+                case Phase.Recovery2: return 720f;
+                case Phase.Light: return frame < 10f ? 720f : frame < 15f ? 120f : 360f;
+                case Phase.Light2: return frame < 6f ? 720f : frame < 11f ? 120f : 360f;
+                case Phase.Light3: return frame < 10f ? 720f : frame < 16f ? 120f : frame < 26f ? 360f : 720f;
+                case Phase.Heavy:
+                case Phase.HeavyRepeat: return frame < 35f ? 540f : frame < 41f ? 60f : frame < 55f ? 240f : 720f;
+                default: return 0f;
+            }
+        }
+    }
     private bool Handling => Current == Phase.Drawing || Current == Phase.Stowing || Current == Phase.ExitCombat;
     private int handlingLayer = -1;
     private AttackFootIK footIK;
