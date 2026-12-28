@@ -82,6 +82,7 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float groundSnapDistance = 0.3f;
     [SerializeField] private float groundSnapSpeed = 12f;
     [SerializeField] private LayerMask groundMask = ~0;
+    public LayerMask GroundMask => groundMask;
 
     [Header("Fall Detection")]
     [SerializeField, Min(0f)]
@@ -837,7 +838,6 @@ public class PlayerMovement : MonoBehaviour
 
         displacement.y = 0f;
 
-        if (combat != null) combat.ReportAttackTravel(attackStep, displacement);
         HorizontalVelocity = displacement / deltaTime;
         HorizontalSpeed = HorizontalVelocity.magnitude;
     }

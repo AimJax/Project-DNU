@@ -60,14 +60,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat;
     private bool Handling => Current == Phase.Drawing || Current == Phase.Stowing || Current == Phase.ExitCombat;
     private int handlingLayer = -1;
-    private int footworkLayer = -1;
-    private float footworkWeight;
+    private AttackFootIK footIK;
     private float footworkElapsed;
-    private float footworkTravelRatio = 1f;
-    private static readonly int FootworkTime = Animator.StringToHash("AttackStepTime");
-    private float footworkSample;
-    private float footworkFilteredTravel = 1f;
-
     private float handlingWeight;
     private float handlingFadeFrom;
     private float handlingFadeTo;
@@ -96,7 +90,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (animator != null)
         {
             handlingLayer = animator.GetLayerIndex("Weapon Handling");
-            footworkLayer = animator.GetLayerIndex("Attack Footwork");
+            if (animator.isHuman)
+            {
+                footIK = animator.gameObject.AddComponent<AttackFootIK>();
+                footIK.Initialize(animator, transform, movement);
+            }
         }
         if (animator != null && animator.isHuman && sword != null && handSocket != null)
         {
@@ -159,49 +157,24 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void UpdateAttackFootwork()
     {
-        if (footworkLayer < 0) return;
+        if (footIK == null) return;
         footworkElapsed += Time.deltaTime;
-        float start, end, offset;
+        float start, end;
+        bool left;
         switch (Current)
         {
-            case Phase.Light: start = 8f; end = 15f; offset = 0f; break;
-            case Phase.Light2: start = 5f; end = 11f; offset = 0.5f; break;
-            case Phase.Light3: start = 8f; end = 16f; offset = 0f; break;
+            case Phase.Light: start = 8f; end = 15f; left = true; break;
+            case Phase.Light2: start = 5f; end = 11f; left = false; break;
+            case Phase.Light3: start = 8f; end = 16f; left = true; break;
             case Phase.Heavy:
-            case Phase.HeavyRepeat: start = 30f; end = 41f; offset = 0.5f; break;
-            default:
-                footworkWeight = Mathf.MoveTowards(footworkWeight, 0f, Time.deltaTime / 0.15f);
-                animator.SetLayerWeight(footworkLayer, footworkWeight);
-                return;
+            case Phase.HeavyRepeat: start = 30f; end = 41f; left = false; break;
+            default: footIK.SetStep(-1, 0f, 0f, false); return;
         }
-        // Local displacement and presentation share the same phase-relative frame.
-        // Observers use the presentation clock because they do not simulate movement.
         float frame = motionPhase == (int)Current && (Offline || IsOwner)
             ? motionProgress + Time.deltaTime * 30f : footworkElapsed * 30f;
-        float progress = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 1f, end, frame));
-        float envelope = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 4f, start, frame)) *
-            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end, end + 7f, frame)));
-        footworkFilteredTravel = Mathf.Lerp(footworkFilteredTravel, footworkTravelRatio,
-            1f - Mathf.Exp(-Time.deltaTime / 0.08f));
-        float target = envelope * footworkFilteredTravel;
-        // Do not jump to a different stride pose while the previous step is visible.
-        if (footworkWeight < 0.015f && envelope <= 0f)
-            footworkSample = offset;
-        else if (envelope > 0f)
-        {
-            float desired = offset + progress * 0.5f;
-            float delta = Mathf.DeltaAngle(footworkSample * 360f, desired * 360f) / 360f;
-            footworkSample += Mathf.Clamp(delta, -Time.deltaTime * 4f, Time.deltaTime * 4f);
-        }
-        animator.SetFloat(FootworkTime, Mathf.Repeat(footworkSample, 1f));
-        footworkWeight = Mathf.MoveTowards(footworkWeight, target, Time.deltaTime / (target > footworkWeight ? 0.07f : 0.15f));
-        animator.SetLayerWeight(footworkLayer, footworkWeight);
-    }
-
-    public void ReportAttackTravel(Vector3 requested, Vector3 actual)
-    {
-        if (requested.sqrMagnitude > 0.00000001f)
-            footworkTravelRatio = Mathf.Clamp01(Vector3.Dot(actual, requested) / requested.sqrMagnitude);
+        footIK.SetStep((int)Current, Mathf.InverseLerp(start - 2f, end + 2f, frame),
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start - 5f, start - 1f, frame)) *
+            (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(end + 2f, end + 8f, frame))), left);
     }
 
     private void LateUpdate()
@@ -501,7 +474,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         Phase previous = initial ? Phase.Stowed : (Phase)presented;
         presented = (int)Current;
         footworkElapsed = 0f;
-        footworkTravelRatio = 1f;
+
         animator.SetBool("WeaponDrawn", WeaponDrawn);
         animator.SetBool("InCombat", InCombat);
         animator.SetInteger("AttackIndex", 0);
