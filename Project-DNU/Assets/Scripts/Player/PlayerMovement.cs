@@ -23,6 +23,24 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float sprintSpeed = 7f;
     [SerializeField] private float rotationSpeed = 12f;
 
+    [Header("Standing Locomotion Response")]
+    [SerializeField, Min(0.01f)] private float walkAccelerationTime = 0.20f;
+    [SerializeField, Min(0.01f)] private float jogAccelerationTime = 0.18f;
+    [SerializeField, Min(0.01f)] private float sprintAccelerationTime = 0.25f;
+    [SerializeField, Min(0.01f)] private float stoppingTime = 0.18f;
+    private float locomotionSpeed;
+    private float locomotionTarget;
+    private float locomotionRate;
+    private Vector3 locomotionDirection;
+
+    private void ResetLocomotionResponse()
+    {
+        locomotionSpeed = 0f;
+        locomotionTarget = 0f;
+        locomotionRate = 0f;
+        locomotionDirection = Vector3.zero;
+    }
+
     [Header("Combat Movement")]
     [SerializeField, Min(0.1f)] private float combatMoveSpeed = 2f;
     private PlayerCombat combat;
@@ -163,6 +181,7 @@ public class PlayerMovement : MonoBehaviour
 
     private void OnDisable()
     {
+        ResetLocomotionResponse();
         gamepadSprinting = false;
         hardLandingRecoveryRemaining = 0f;
 
@@ -487,6 +506,7 @@ public class PlayerMovement : MonoBehaviour
             moveAction == null ||
             !controller.enabled)
         {
+            ResetLocomotionResponse();
             gamepadSprinting = false;
             HorizontalVelocity = Vector3.zero;
             HorizontalSpeed = 0f;
@@ -671,7 +691,42 @@ public class PlayerMovement : MonoBehaviour
 
         Vector3 previousPosition = transform.position;
 
-        Vector3 velocity = direction * speed;
+        Vector3 planarVelocity = direction * speed;
+        if (movementLocked)
+        {
+            ResetLocomotionResponse();
+            planarVelocity = Vector3.zero;
+        }
+        else if (fullyStanding && wasGrounded && !jumpedThisFrame)
+        {
+            float target = planarVelocity.magnitude;
+            if (target > 0.001f)
+                locomotionDirection = planarVelocity / target;
+            else
+                target = 0f;
+
+            if (!Mathf.Approximately(target, locomotionTarget))
+            {
+                float duration = target < locomotionSpeed ? stoppingTime :
+                    sprinting ? sprintAccelerationTime : walking || CombatMovementActive ? walkAccelerationTime : jogAccelerationTime;
+                // Use the full gait speed as the acceleration scale, so analog input
+                // changes do not continually restart a fixed-duration interpolation.
+                float scale = Mathf.Max(speed, locomotionSpeed, locomotionTarget);
+                locomotionRate = scale / Mathf.Max(0.01f, duration);
+                locomotionTarget = target;
+            }
+            locomotionSpeed = Mathf.MoveTowards(locomotionSpeed, target, locomotionRate * deltaTime);
+            planarVelocity = locomotionDirection * locomotionSpeed;
+        }
+        else
+        {
+            // Preserve existing crouch and airborne control; seed the next grounded ramp.
+            locomotionSpeed = planarVelocity.magnitude;
+            locomotionTarget = locomotionSpeed;
+            locomotionRate = Mathf.Max(speed, 0.1f) / Mathf.Max(0.01f, jogAccelerationTime);
+            locomotionDirection = planarVelocity.normalized;
+        }
+        Vector3 velocity = planarVelocity;
         velocity.y = verticalVelocity;
 
         Vector3 attackStep = combat != null && wasGrounded && !recovering

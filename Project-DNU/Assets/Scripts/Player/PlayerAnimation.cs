@@ -20,6 +20,7 @@ public class PlayerAnimation : NetworkBehaviour
 
     [Header("Animation Settings")]
     [SerializeField] private float dampingTime = 0.12f;
+    [SerializeField, Min(0f)] private float groundedLocomotionDamping = 0.05f;
     [SerializeField] private float idleThreshold = 0.08f;
 
     [Header("Crouch Animation Settings")]
@@ -288,8 +289,9 @@ public class PlayerAnimation : NetworkBehaviour
             blend = grounded ? networkCombatMove.Value : Vector2.zero;
         }
         animator.SetBool(InCombatHash, combat != null && combat.InCombat);
-        animator.SetFloat(CombatMoveXHash, blend.x, dampingTime, Time.deltaTime);
-        animator.SetFloat(CombatMoveYHash, blend.y, dampingTime, Time.deltaTime);
+        float combatDamping = grounded ? groundedLocomotionDamping : dampingTime;
+        animator.SetFloat(CombatMoveXHash, blend.x, combatDamping, Time.deltaTime);
+        animator.SetFloat(CombatMoveYHash, blend.y, combatDamping, Time.deltaTime);
     }
 
     private void UpdateLocomotionParameters(
@@ -364,7 +366,7 @@ public class PlayerAnimation : NetworkBehaviour
                 animator.SetFloat(
                     SpeedHash,
                     standingAnimationSpeed,
-                    dampingTime,
+                    grounded ? groundedLocomotionDamping : dampingTime,
                     deltaTime);
 
                 animator.SetFloat(
