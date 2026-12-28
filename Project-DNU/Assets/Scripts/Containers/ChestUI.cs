@@ -326,8 +326,14 @@ public class ChestUI : MonoBehaviour
 
             var entry = inventory.Items[i];
 
-            if (entry.item == null)
+            if (entry == null ||
+                entry.item == null ||
+                entry.stackID == 0 ||
+                entry.quantity <= 0)
+            {
+                GUI.Box(slot, "");
                 continue;
+            }
 
             string label =
                 entry.item.itemName +
@@ -335,15 +341,26 @@ public class ChestUI : MonoBehaviour
 
             if (GUI.Button(slot, label, style))
             {
+                ulong selectedStackID = entry.stackID;
+                ItemData selectedItem = entry.item;
+
                 if (taking)
                 {
                     chest.TakeItem(
-                        player, entry.item, 1);
+                        player,
+                        selectedStackID,
+                        selectedItem,
+                        1
+                    );
                 }
                 else
                 {
                     chest.DepositItem(
-                        player, entry.item, 1);
+                        player,
+                        selectedStackID,
+                        selectedItem,
+                        1
+                    );
                 }
 
                 break;

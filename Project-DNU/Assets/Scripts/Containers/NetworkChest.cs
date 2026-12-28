@@ -110,11 +110,13 @@ public class NetworkChest :
 
     public bool TakeItem(
         PlayerInput player,
+        ulong stackID,
         ItemData item,
         int quantity)
     {
         return RequestTransfer(
             player,
+            stackID,
             item,
             quantity,
             true
@@ -123,11 +125,13 @@ public class NetworkChest :
 
     public bool DepositItem(
         PlayerInput player,
+        ulong stackID,
         ItemData item,
         int quantity)
     {
         return RequestTransfer(
             player,
+            stackID,
             item,
             quantity,
             false
@@ -136,11 +140,13 @@ public class NetworkChest :
 
     private bool RequestTransfer(
         PlayerInput player,
+        ulong stackID,
         ItemData item,
         int quantity,
         bool taking)
     {
         if (player == null ||
+            stackID == 0 ||
             item == null ||
             quantity <= 0)
             return false;
@@ -157,6 +163,18 @@ public class NetworkChest :
         if (inventory == null)
             return false;
 
+        PlayerInventory source =
+            taking ? storage : inventory;
+
+        if (!source.TryGetStack(
+            stackID,
+            out var selectedStack))
+            return false;
+
+        if (selectedStack.item != item ||
+            selectedStack.quantity < quantity)
+            return false;
+
         if (PlayerInteraction.OnlineSession)
         {
             if (!IsSpawned ||
@@ -168,13 +186,12 @@ public class NetworkChest :
                 return false;
 
             RequestTransferRpc(
+                stackID,
                 new FixedString64Bytes(item.itemID),
                 quantity,
                 taking
             );
 
-            // Request submitted.
-            // Actual transfer is decided by the server.
             return true;
         }
 
@@ -182,6 +199,7 @@ public class NetworkChest :
 
         return ExecuteTransfer(
             inventory,
+            stackID,
             item,
             quantity,
             taking
@@ -191,6 +209,7 @@ public class NetworkChest :
     [Rpc(SendTo.Server,
         InvokePermission = RpcInvokePermission.Everyone)]
     private void RequestTransferRpc(
+        ulong stackID,
         FixedString64Bytes itemID,
         int quantity,
         bool taking,
@@ -198,6 +217,7 @@ public class NetworkChest :
     {
         if (!IsServer ||
             !IsSpawned ||
+            stackID == 0 ||
             quantity <= 0 ||
             itemID.Length == 0)
             return;
@@ -238,49 +258,35 @@ public class NetworkChest :
         PlayerInventory source =
             taking ? storage : inventory;
 
-        ItemData item = FindItem(
-            source,
-            itemID.ToString()
-        );
+        if (!source.TryGetStack(
+            stackID,
+            out var selectedStack))
+            return;
 
-        if (item == null)
+        if (selectedStack.item == null ||
+            selectedStack.item.itemID != itemID.ToString() ||
+            selectedStack.quantity < quantity)
             return;
 
         ExecuteTransfer(
             inventory,
-            item,
+            stackID,
+            selectedStack.item,
             quantity,
             taking
         );
     }
 
-    private ItemData FindItem(
-        PlayerInventory inventory,
-        string itemID)
-    {
-        if (inventory == null)
-            return null;
-
-        foreach (var slot in inventory.Items)
-        {
-            if (slot.item != null &&
-                slot.item.itemID == itemID)
-            {
-                return slot.item;
-            }
-        }
-
-        return null;
-    }
-
     private bool ExecuteTransfer(
         PlayerInventory inventory,
+        ulong stackID,
         ItemData item,
         int quantity,
         bool taking)
     {
         if (inventory == null ||
             storage == null ||
+            stackID == 0 ||
             item == null ||
             quantity <= 0)
             return false;
@@ -298,13 +304,28 @@ public class NetworkChest :
         if (source == destination)
             return false;
 
-        if (source.GetItemCount(item) < quantity)
+        if (!source.TryGetStack(
+            stackID,
+            out var selectedStack))
+            return false;
+
+        if (selectedStack.item != item ||
+            selectedStack.quantity < quantity)
+            return false;
+
+        if (destination.IsSpawned &&
+            (string.IsNullOrWhiteSpace(item.itemID) ||
+            System.Text.Encoding.UTF8.GetByteCount(
+                item.itemID) > 61))
             return false;
 
         if (!destination.CanAddItem(item, quantity))
             return false;
 
-        if (!source.RemoveItem(item, quantity))
+        if (!source.RemoveItemFromStack(
+            stackID,
+            item,
+            quantity))
             return false;
 
         if (!destination.AddItem(item, quantity))
@@ -322,7 +343,8 @@ public class NetworkChest :
         Debug.Log(
             $"[DNU Chest] " +
             $"{(taking ? "Withdraw" : "Deposit")} " +
-            $"{quantity}x {item.itemName}"
+            $"{quantity}x {item.itemName} " +
+            $"from stack {stackID}"
         );
 
         return true;

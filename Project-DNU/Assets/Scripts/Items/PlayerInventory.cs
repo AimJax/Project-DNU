@@ -9,11 +9,16 @@ public struct NetworkInventorySlot :
     INetworkSerializable,
     IEquatable<NetworkInventorySlot>
 {
+    public ulong StackID;
     public FixedString64Bytes ItemID;
     public int Quantity;
 
-    public NetworkInventorySlot(string itemID, int quantity)
+    public NetworkInventorySlot(
+        ulong stackID,
+        string itemID,
+        int quantity)
     {
+        StackID = stackID;
         ItemID = new FixedString64Bytes(itemID);
         Quantity = quantity;
     }
@@ -22,13 +27,15 @@ public struct NetworkInventorySlot :
         BufferSerializer<T> serializer)
         where T : IReaderWriter
     {
+        serializer.SerializeValue(ref StackID);
         serializer.SerializeValue(ref ItemID);
         serializer.SerializeValue(ref Quantity);
     }
 
     public bool Equals(NetworkInventorySlot other)
     {
-        return ItemID.Equals(other.ItemID) &&
+        return StackID == other.StackID &&
+               ItemID.Equals(other.ItemID) &&
                Quantity == other.Quantity;
     }
 }
@@ -40,6 +47,9 @@ public class PlayerInventory : NetworkBehaviour
     {
         public ItemData item;
         public int quantity;
+
+        [NonSerialized]
+        public ulong stackID;
     }
 
     [Header("Inventory Settings")]
@@ -61,20 +71,54 @@ public class PlayerInventory : NetworkBehaviour
         );
 
     private bool suppressNetworkCallback;
+    private ulong nextStackID = 1;
 
     public IReadOnlyList<InventorySlot> Items => items;
 
     private bool CanModifyInventory =>
         !IsSpawned || IsServer;
 
+    private void Awake()
+    {
+        EnsureStackIDs();
+    }
+
+    private ulong AllocateStackID()
+    {
+        return nextStackID++;
+    }
+
+    private void EnsureStackIDs()
+    {
+        foreach (InventorySlot slot in items)
+        {
+            if (slot == null)
+                continue;
+
+            if (slot.stackID >= nextStackID)
+                nextStackID = slot.stackID + 1;
+        }
+
+        foreach (InventorySlot slot in items)
+        {
+            if (slot == null)
+                continue;
+
+            if (slot.stackID == 0)
+                slot.stackID = AllocateStackID();
+        }
+    }
+
     public override void OnNetworkSpawn()
     {
-        networkItems.OnListChanged += OnNetworkListChanged;
+        networkItems.OnListChanged +=
+            OnNetworkListChanged;
 
         if (IsServer &&
             networkItems.Count == 0 &&
             items.Count > 0)
         {
+            EnsureStackIDs();
             SyncToNetworkList();
         }
         else
@@ -85,7 +129,8 @@ public class PlayerInventory : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
-        networkItems.OnListChanged -= OnNetworkListChanged;
+        networkItems.OnListChanged -=
+            OnNetworkListChanged;
     }
 
     private ItemData FindItem(string itemID)
@@ -95,7 +140,8 @@ public class PlayerInventory : NetworkBehaviour
 
         foreach (ItemData entry in itemCatalog)
         {
-            if (entry != null && entry.itemID == itemID)
+            if (entry != null &&
+                entry.itemID == itemID)
                 return entry;
         }
 
@@ -120,7 +166,8 @@ public class PlayerInventory : NetworkBehaviour
 
         foreach (NetworkInventorySlot slot in networkItems)
         {
-            ItemData item = FindItem(slot.ItemID.ToString());
+            ItemData item =
+                FindItem(slot.ItemID.ToString());
 
             if (item == null)
             {
@@ -132,14 +179,19 @@ public class PlayerInventory : NetworkBehaviour
                 continue;
             }
 
-            if (slot.Quantity <= 0)
+            if (slot.Quantity <= 0 ||
+                slot.StackID == 0)
                 continue;
 
             items.Add(new InventorySlot
             {
                 item = item,
-                quantity = slot.Quantity
+                quantity = slot.Quantity,
+                stackID = slot.StackID
             });
+
+            if (slot.StackID >= nextStackID)
+                nextStackID = slot.StackID + 1;
         }
     }
 
@@ -147,6 +199,8 @@ public class PlayerInventory : NetworkBehaviour
     {
         if (!IsSpawned || !IsServer)
             return;
+
+        EnsureStackIDs();
 
         suppressNetworkCallback = true;
 
@@ -156,13 +210,16 @@ public class PlayerInventory : NetworkBehaviour
 
             foreach (InventorySlot slot in items)
             {
-                if (slot.item == null ||
-                    string.IsNullOrWhiteSpace(slot.item.itemID) ||
+                if (slot == null ||
+                    slot.item == null ||
+                    string.IsNullOrWhiteSpace(
+                        slot.item.itemID) ||
                     slot.quantity <= 0)
                     continue;
 
                 NetworkInventorySlot updatedSlot =
                     new NetworkInventorySlot(
+                        slot.stackID,
                         slot.item.itemID,
                         slot.quantity
                     );
@@ -197,7 +254,9 @@ public class PlayerInventory : NetworkBehaviour
         }
     }
 
-    public bool CanAddItem(ItemData item, int quantity)
+    public bool CanAddItem(
+        ItemData item,
+        int quantity)
     {
         if (!CanModifyInventory ||
             item == null ||
@@ -214,7 +273,8 @@ public class PlayerInventory : NetworkBehaviour
         {
             foreach (InventorySlot slot in items)
             {
-                if (slot.item != item)
+                if (slot == null ||
+                    slot.item != item)
                     continue;
 
                 remaining -= Mathf.Max(
@@ -232,7 +292,9 @@ public class PlayerInventory : NetworkBehaviour
         return remaining <= freeSlots * stackLimit;
     }
 
-    public bool AddItem(ItemData item, int quantity)
+    public bool AddItem(
+        ItemData item,
+        int quantity)
     {
         if (!CanAddItem(item, quantity))
             return false;
@@ -257,7 +319,8 @@ public class PlayerInventory : NetworkBehaviour
         {
             foreach (InventorySlot slot in items)
             {
-                if (slot.item != item)
+                if (slot == null ||
+                    slot.item != item)
                     continue;
 
                 int space = Mathf.Max(
@@ -288,7 +351,8 @@ public class PlayerInventory : NetworkBehaviour
             items.Add(new InventorySlot
             {
                 item = item,
-                quantity = amount
+                quantity = amount,
+                stackID = AllocateStackID()
             });
 
             remaining -= amount;
@@ -312,14 +376,87 @@ public class PlayerInventory : NetworkBehaviour
 
         foreach (InventorySlot slot in items)
         {
-            if (slot.item == item)
+            if (slot != null &&
+                slot.item == item)
+            {
                 total += slot.quantity;
+            }
         }
 
         return total;
     }
 
-    public bool RemoveItem(ItemData item, int quantity)
+    public bool TryGetStack(
+        ulong stackID,
+        out InventorySlot result)
+    {
+        result = null;
+
+        if (stackID == 0)
+            return false;
+
+        foreach (InventorySlot slot in items)
+        {
+            if (slot == null ||
+                slot.stackID != stackID)
+                continue;
+
+            if (slot.item == null ||
+                slot.quantity <= 0)
+                return false;
+
+            result = slot;
+            return true;
+        }
+
+        return false;
+    }
+
+    public bool RemoveItemFromStack(
+        ulong stackID,
+        ItemData item,
+        int quantity)
+    {
+        if (!CanModifyInventory ||
+            stackID == 0 ||
+            item == null ||
+            quantity <= 0)
+            return false;
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            InventorySlot slot = items[i];
+
+            if (slot == null ||
+                slot.stackID != stackID)
+                continue;
+
+            if (slot.item != item ||
+                slot.quantity < quantity)
+                return false;
+
+            slot.quantity -= quantity;
+
+            if (slot.quantity == 0)
+                items.RemoveAt(i);
+
+            SyncToNetworkList();
+
+            Debug.Log(
+                $"[DNU Inventory] Removed " +
+                $"{quantity}x {item.itemName} " +
+                $"from stack {stackID}"
+            );
+
+            return true;
+        }
+
+        return false;
+    }
+
+    public bool RemoveItem(
+        ItemData item,
+        int quantity)
     {
         if (!CanModifyInventory ||
             item == null ||
@@ -335,7 +472,8 @@ public class PlayerInventory : NetworkBehaviour
         {
             InventorySlot slot = items[i];
 
-            if (slot.item != item)
+            if (slot == null ||
+                slot.item != item)
                 continue;
 
             int amount = Mathf.Min(
