@@ -71,7 +71,9 @@ public class PlayerInventory : NetworkBehaviour
     {
         networkItems.OnListChanged += OnNetworkListChanged;
 
-        if (IsServer && networkItems.Count == 0 && items.Count > 0)
+        if (IsServer &&
+            networkItems.Count == 0 &&
+            items.Count > 0)
         {
             SyncToNetworkList();
         }
@@ -150,7 +152,7 @@ public class PlayerInventory : NetworkBehaviour
 
         try
         {
-            networkItems.Clear();
+            int networkIndex = 0;
 
             foreach (InventorySlot slot in items)
             {
@@ -159,11 +161,33 @@ public class PlayerInventory : NetworkBehaviour
                     slot.quantity <= 0)
                     continue;
 
-                networkItems.Add(
+                NetworkInventorySlot updatedSlot =
                     new NetworkInventorySlot(
                         slot.item.itemID,
                         slot.quantity
-                    )
+                    );
+
+                if (networkIndex < networkItems.Count)
+                {
+                    if (!networkItems[networkIndex]
+                        .Equals(updatedSlot))
+                    {
+                        networkItems[networkIndex] =
+                            updatedSlot;
+                    }
+                }
+                else
+                {
+                    networkItems.Add(updatedSlot);
+                }
+
+                networkIndex++;
+            }
+
+            while (networkItems.Count > networkIndex)
+            {
+                networkItems.RemoveAt(
+                    networkItems.Count - 1
                 );
             }
         }
