@@ -56,6 +56,17 @@ public class PlayerAnimation : NetworkBehaviour
     private static readonly int ShortLandingHash =
         Animator.StringToHash("ShortLanding");
 
+    private static readonly int CombatMoveXHash = Animator.StringToHash("CombatMoveX");
+    private static readonly int CombatMoveYHash = Animator.StringToHash("CombatMoveY");
+    private static readonly int InCombatHash = Animator.StringToHash("InCombat");
+
+    private NetworkVariable<Vector2> networkCombatMove = new NetworkVariable<Vector2>(
+        Vector2.zero, NetworkVariableReadPermission.Everyone,
+        NetworkVariableWritePermission.Owner);
+    private NetworkVariable<bool> networkInCombat = new NetworkVariable<bool>(
+        false, NetworkVariableReadPermission.Everyone,
+        NetworkVariableWritePermission.Owner);
+
     private PlayerMovement movement;
     private CharacterController remoteController;
 
@@ -213,6 +224,8 @@ public class PlayerAnimation : NetworkBehaviour
             horizontalSpeed,
             grounded);
 
+        UpdateCombatMovement(localPlayer, grounded);
+
         animator.SetBool(
             IsCrouchingHash,
             crouchRequested && grounded);
@@ -237,6 +250,33 @@ public class PlayerAnimation : NetworkBehaviour
             UpdateRemoteAirborneAnimation();
             UpdateRemoteCrouchCollider();
         }
+    }
+
+    private void UpdateCombatMovement(bool localPlayer, bool grounded)
+    {
+        Vector2 blend = Vector2.zero;
+        if (localPlayer)
+        {
+            if (movement.CombatMovementActive && grounded &&
+                movement.HorizontalSpeed > idleThreshold)
+            {
+                Vector3 local = transform.InverseTransformDirection(movement.HorizontalVelocity);
+                blend = Vector2.ClampMagnitude(new Vector2(local.x, local.z) /
+                    movement.CombatMoveSpeed, 1f);
+            }
+            if (IsSpawned && IsOwner)
+            {
+                networkCombatMove.Value = blend;
+                networkInCombat.Value = animator.GetBool(InCombatHash);
+            }
+        }
+        else
+        {
+            animator.SetBool(InCombatHash, networkInCombat.Value);
+            blend = grounded ? networkCombatMove.Value : Vector2.zero;
+        }
+        animator.SetFloat(CombatMoveXHash, blend.x, dampingTime, Time.deltaTime);
+        animator.SetFloat(CombatMoveYHash, blend.y, dampingTime, Time.deltaTime);
     }
 
     private void UpdateLocomotionParameters(
