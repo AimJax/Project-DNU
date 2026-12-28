@@ -63,6 +63,9 @@ public class PlayerInventory : NetworkBehaviour
     [SerializeField]
     private List<InventorySlot> items = new();
 
+    private readonly Dictionary<string, ItemData>
+        itemRegistry = new(StringComparer.Ordinal);
+
     private NetworkList<NetworkInventorySlot> privateItems =
         new NetworkList<NetworkInventorySlot>(
             null,
@@ -103,7 +106,38 @@ public class PlayerInventory : NetworkBehaviour
         isSharedInventory =
             GetComponent<NetworkChest>() != null;
 
+        BuildItemRegistry();
         EnsureStackIDs();
+    }
+
+    private void BuildItemRegistry()
+    {
+        itemRegistry.Clear();
+
+        foreach (ItemData entry in itemCatalog)
+        {
+            if (entry == null)
+                continue;
+
+            if (string.IsNullOrWhiteSpace(entry.itemID))
+                continue;
+
+            if (!itemRegistry.ContainsKey(entry.itemID))
+            {
+                itemRegistry.Add(entry.itemID, entry);
+            }
+        }
+    }
+
+    private ItemData FindItem(string itemID)
+    {
+        if (string.IsNullOrWhiteSpace(itemID))
+            return null;
+
+        return itemRegistry.TryGetValue(
+            itemID,
+            out ItemData item
+        ) ? item : null;
     }
 
     private ulong AllocateStackID()
@@ -184,21 +218,6 @@ public class PlayerInventory : NetworkBehaviour
         {
             items.Clear();
         }
-    }
-
-    private ItemData FindItem(string itemID)
-    {
-        if (string.IsNullOrWhiteSpace(itemID))
-            return null;
-
-        foreach (ItemData entry in itemCatalog)
-        {
-            if (entry != null &&
-                entry.itemID == itemID)
-                return entry;
-        }
-
-        return null;
     }
 
     private void OnNetworkListChanged(
