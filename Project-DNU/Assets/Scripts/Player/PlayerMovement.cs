@@ -23,6 +23,15 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float sprintSpeed = 7f;
     [SerializeField] private float rotationSpeed = 12f;
 
+    [Header("Combat Movement")]
+    [SerializeField, Min(0.1f)] private float combatMoveSpeed = 2f;
+    private Animator combatAnimator;
+    private static readonly int InCombatHash = Animator.StringToHash("InCombat");
+
+    public float CombatMoveSpeed => Mathf.Max(0.1f, combatMoveSpeed);
+    public Vector3 HorizontalVelocity { get; private set; }
+    public bool CombatMovementActive { get; private set; }
+
     [Header("Crouch")]
     [SerializeField] private float crouchSpeed = 1.5f;
     [SerializeField] private float crouchHeight = 1.2f;
@@ -115,6 +124,7 @@ public class PlayerMovement : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         playerInput = GetComponent<PlayerInput>();
+        combatAnimator = GetComponentInChildren<Animator>(true);
 
         standingHeight = controller.height;
         standingCenter = controller.center;
@@ -164,6 +174,8 @@ public class PlayerMovement : MonoBehaviour
         postureStartAmount = 0f;
 
         HorizontalSpeed = 0f;
+        HorizontalVelocity = Vector3.zero;
+        CombatMovementActive = false;
         verticalVelocity = 0f;
         LandingImpactSpeed = 0f;
         IsMovingJump = false;
@@ -490,8 +502,11 @@ public class PlayerMovement : MonoBehaviour
 
         groundingInitialized = true;
 
+        bool combatRequested = combatAnimator != null &&
+            combatAnimator.GetBool(InCombatHash);
+
         UpdatePosture(
-            recovering,
+            recovering || (combatRequested && CurrentPosture == PostureState.Standing),
             wasGrounded,
             deltaTime);
 
@@ -500,6 +515,8 @@ public class PlayerMovement : MonoBehaviour
 
         bool fullyStanding =
             CurrentPosture == PostureState.Standing;
+
+        CombatMovementActive = combatRequested && fullyStanding && wasGrounded;
 
         Vector2 input = Vector2.ClampMagnitude(
             moveAction.ReadValue<Vector2>(), 1f);
@@ -551,6 +568,12 @@ public class PlayerMovement : MonoBehaviour
                 sprintAction.IsPressed();
         }
 
+        if (CombatMovementActive)
+        {
+            sprinting = false;
+            gamepadSprinting = false;
+        }
+
         Vector3 forward = cameraTransform.forward;
         Vector3 right = cameraTransform.right;
 
@@ -576,11 +599,15 @@ public class PlayerMovement : MonoBehaviour
         if (!fullyStanding)
             speed = crouchSpeed;
 
-        if (!movementLocked &&
-            direction.sqrMagnitude > 0.01f)
+        if (CombatMovementActive)
+            speed = CombatMoveSpeed;
+
+        Vector3 facing = CombatMovementActive ? forward : direction;
+
+        if (!movementLocked && facing.sqrMagnitude > 0.01f)
         {
             Quaternion targetRotation =
-                Quaternion.LookRotation(direction);
+                Quaternion.LookRotation(facing);
 
             transform.rotation = Quaternion.Slerp(
                 transform.rotation,
@@ -597,6 +624,7 @@ public class PlayerMovement : MonoBehaviour
 
             if (!movementLocked &&
                 fullyStanding &&
+                !CombatMovementActive &&
                 jumpAction.WasPressedThisFrame())
             {
                 verticalVelocity = Mathf.Sqrt(
@@ -712,8 +740,8 @@ public class PlayerMovement : MonoBehaviour
 
         displacement.y = 0f;
 
-        HorizontalSpeed =
-            displacement.magnitude / deltaTime;
+        HorizontalVelocity = displacement / deltaTime;
+        HorizontalSpeed = HorizontalVelocity.magnitude;
     }
 
     private void UpdateAirborneState(
