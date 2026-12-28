@@ -521,7 +521,7 @@ public class PlayerMovement : MonoBehaviour
             deltaTime);
 
         bool movementLocked =
-            recovering || IsPostureTransitioning || combatBusy;
+            recovering || IsPostureTransitioning || (combat != null && combat.MovementCommitted);
 
         bool fullyStanding =
             CurrentPosture == PostureState.Standing;
@@ -634,7 +634,7 @@ public class PlayerMovement : MonoBehaviour
 
             if (!movementLocked &&
                 fullyStanding &&
-                !CombatMovementActive && !weaponDrawn &&
+                !CombatMovementActive && !weaponDrawn && !combatBusy &&
                 jumpAction.WasPressedThisFrame())
             {
                 verticalVelocity = Mathf.Sqrt(

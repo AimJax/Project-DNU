@@ -51,12 +51,16 @@ public sealed class PlayerCombat : NetworkBehaviour
     [SerializeField] private Transform sword;
     [SerializeField] private Transform handSocket;
     private Transform hipSeat;
-    private static readonly int DrawState = Animator.StringToHash("Base Layer.ShortswordHandling.NormalDraw");
+    private static readonly int DrawState = Animator.StringToHash("Weapon Handling.NormalDraw");
     private static readonly int QuickState = Animator.StringToHash("Base Layer.ShortswordHandling.QuickDraw");
-    private static readonly int StowState = Animator.StringToHash("Base Layer.ShortswordHandling.StowWeapon");
+    private static readonly int StowState = Animator.StringToHash("Weapon Handling.StowWeapon");
 
     public bool WeaponDrawn => Current != Phase.Stowed && Current != Phase.Drawing &&
         Current != Phase.QuickLight && Current != Phase.QuickHeavy;
+    public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat;
+    private bool Handling => Current == Phase.Drawing || Current == Phase.Stowing || Current == Phase.ExitCombat;
+    private int handlingLayer = -1;
+    private float handlingWeight;
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed && Current != Phase.Ready;
     public bool InCombat => Current == Phase.Ready || Current == Phase.Light || Current == Phase.Heavy ||
         Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3;
@@ -68,6 +72,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         presentation = GetComponent<PlayerAnimation>();
         health = GetComponent<CombatHealth>();
         animator = GetComponentInChildren<Animator>(true);
+        if (animator != null) handlingLayer = animator.GetLayerIndex("Weapon Handling");
         if (animator != null && animator.isHuman && sword != null && handSocket != null)
         {
             Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
@@ -117,6 +122,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
 
         PresentPhase();
+        if (handlingLayer >= 0)
+        {
+            handlingWeight = Mathf.MoveTowards(handlingWeight, Handling ? 1f : 0f, Time.deltaTime / 0.08f);
+            animator.SetLayerWeight(handlingLayer, handlingWeight);
+        }
     }
 
     private void LateUpdate()
@@ -138,13 +148,15 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private bool ReachedTransfer(int state, float threshold)
     {
-        if (animator.IsInTransition(0))
+        int layer = state == QuickState ? 0 : handlingLayer;
+        if (layer < 0) return false;
+        if (animator.IsInTransition(layer))
         {
-            AnimatorStateInfo next = animator.GetNextAnimatorStateInfo(0);
+            AnimatorStateInfo next = animator.GetNextAnimatorStateInfo(layer);
             if (next.fullPathHash == state)
                 return next.normalizedTime >= threshold;
         }
-        AnimatorStateInfo current = animator.GetCurrentAnimatorStateInfo(0);
+        AnimatorStateInfo current = animator.GetCurrentAnimatorStateInfo(layer);
         return current.fullPathHash == state && current.normalizedTime >= threshold;
     }
 
@@ -370,6 +382,14 @@ public sealed class PlayerCombat : NetworkBehaviour
         animator.ResetTrigger("DrawWeapon");
         animator.ResetTrigger("QuickDraw");
         animator.ResetTrigger("StowWeapon");
+        if (Handling && handlingLayer >= 0)
+        {
+            string overlay = Current == Phase.Drawing ? "NormalDraw" : Current == Phase.Stowing ? "StowWeapon" : "ExitCombat";
+            string baseState = Current == Phase.Stowing ? "Base Layer.Locomotion" : "Base Layer.ShortswordHandling.RelaxedLocomotion";
+            animator.CrossFadeInFixedTime(Animator.StringToHash(baseState), 0.12f, 0, 0f);
+            animator.Play(Animator.StringToHash("Weapon Handling." + overlay), handlingLayer, 0f);
+            return;
+        }
         string state;
         float blend = 0.05f;
         switch (Current)
