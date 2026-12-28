@@ -369,6 +369,31 @@ public sealed class PlayerCombat : NetworkBehaviour
         return transform.forward * step;
     }
 
+    private static readonly int LocomotionState = Animator.StringToHash("Base Layer.Locomotion");
+    private static readonly int RelaxedState = Animator.StringToHash("Base Layer.ShortswordHandling.RelaxedLocomotion");
+    private static readonly int ReadyState = Animator.StringToHash("Base Layer.ShortswordCombat.CombatIdle");
+
+    private void BlendLocomotion(int target, float blendSeconds)
+    {
+        AnimatorStateInfo source = animator.GetCurrentAnimatorStateInfo(0);
+        if (animator.IsInTransition(0))
+        {
+            AnimatorStateInfo next = animator.GetNextAnimatorStateInfo(0);
+            if (next.fullPathHash == target) return;
+            if (IsLocomotionState(next.fullPathHash)) source = next;
+        }
+        else if (source.fullPathHash == target) return;
+
+        // CrossFade takes a normalized destination offset, unlike CrossFadeInFixedTime.
+        float stride = IsLocomotionState(source.fullPathHash)
+            ? Mathf.Repeat(source.normalizedTime, 1f) : 0f;
+        float normalizedBlend = blendSeconds / Mathf.Max(0.01f, source.length);
+        animator.CrossFade(target, normalizedBlend, 0, stride);
+    }
+
+    private static bool IsLocomotionState(int state) =>
+        state == LocomotionState || state == RelaxedState || state == ReadyState;
+
     private void PresentPhase()
     {
         if (animator == null || presented == (int)Current)
@@ -386,7 +411,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             string overlay = Current == Phase.Drawing ? "NormalDraw" : Current == Phase.Stowing ? "StowWeapon" : "ExitCombat";
             string baseState = Current == Phase.Stowing ? "Base Layer.Locomotion" : "Base Layer.ShortswordHandling.RelaxedLocomotion";
-            animator.CrossFadeInFixedTime(Animator.StringToHash(baseState), 0.12f, 0, 0f);
+            BlendLocomotion(Animator.StringToHash(baseState), 0.12f);
             animator.Play(Animator.StringToHash("Weapon Handling." + overlay), handlingLayer, 0f);
             return;
         }
@@ -411,6 +436,10 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Recovery: state = "Base Layer.ShortswordCombat.Recovery01"; blend = 0.0333f; break;
             default: state = "Base Layer.ShortswordCombat.ExitCombat"; break;
         }
-        animator.CrossFadeInFixedTime(Animator.StringToHash(state), blend, 0, 0f);
+        int target = Animator.StringToHash(state);
+        if (IsLocomotionState(target))
+            BlendLocomotion(target, blend);
+        else
+            animator.CrossFadeInFixedTime(target, blend, 0, 0f);
     }
 }
