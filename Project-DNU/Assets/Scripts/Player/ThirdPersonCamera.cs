@@ -30,6 +30,9 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private PlayerInput playerInput;
     private PlayerMovement playerMovement;
+    private PlayerCombat combat;
+    [SerializeField, Range(0.1f, 1f)] private float attackLookMultiplier = 0.5f;
+    private float currentLookMultiplier = 1f;
     private InputAction lookAction;
 
     private float yaw;
@@ -57,6 +60,7 @@ public class ThirdPersonCamera : MonoBehaviour
         }
 
         playerMovement = target.GetComponent<PlayerMovement>();
+        combat = target.GetComponent<PlayerCombat>();
 
         lookAction = playerInput.actions.FindAction(
             "Gameplay/Look", true);
@@ -120,6 +124,11 @@ public class ThirdPersonCamera : MonoBehaviour
         float lookMultiplier = usingGamepad
             ? gamepadSensitivity * Time.deltaTime
             : sensitivity;
+
+        float desiredLookMultiplier = combat != null && combat.AttackTurnSpeed > 0f ? attackLookMultiplier : 1f;
+        currentLookMultiplier = Mathf.Lerp(currentLookMultiplier, desiredLookMultiplier,
+            1f - Mathf.Exp(-Time.deltaTime / 0.08f));
+        lookMultiplier *= currentLookMultiplier;
 
         if (usingGamepad ||
             Cursor.lockState == CursorLockMode.Locked)

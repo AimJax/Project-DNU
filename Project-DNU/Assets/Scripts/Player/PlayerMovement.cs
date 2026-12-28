@@ -42,6 +42,8 @@ public class PlayerMovement : MonoBehaviour
 
     private void ResetLocomotionResponse()
     {
+        attackLookTracking = false;
+        attackLookVelocity = 0f;
         stopStartSpeed = 0f;
         stopElapsed = 0f;
         stopDuration = 0f;
@@ -54,6 +56,10 @@ public class PlayerMovement : MonoBehaviour
     [Header("Combat Movement")]
     [SerializeField, Min(0.1f)] private float combatMoveSpeed = 2f;
     private PlayerCombat combat;
+    [SerializeField, Min(0.01f)] private float attackLookSmoothTime = 0.10f;
+    [SerializeField, Range(0.1f, 1f)] private float attackTurnMultiplier = 0.65f;
+    private float attackLookYaw, attackLookVelocity;
+    private bool attackLookTracking;
 
     public float WalkSpeed => walkSpeed;
     public float JogSpeed => runSpeed;
@@ -649,8 +655,17 @@ public class PlayerMovement : MonoBehaviour
             !IsPostureTransitioning && fullyStanding && wasGrounded ? combat.AttackTurnSpeed : 0f;
         if (attackTurn > 0f && forward.sqrMagnitude > 0.01f)
         {
+            if (!attackLookTracking)
+            {
+                attackLookYaw = transform.eulerAngles.y;
+                attackLookVelocity = 0f;
+                attackLookTracking = true;
+            }
+            float desiredYaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+            attackLookYaw = Mathf.SmoothDampAngle(attackLookYaw, desiredYaw,
+                ref attackLookVelocity, attackLookSmoothTime, Mathf.Infinity, deltaTime);
             transform.rotation = Quaternion.RotateTowards(transform.rotation,
-                Quaternion.LookRotation(forward), attackTurn * deltaTime);
+                Quaternion.Euler(0f, attackLookYaw, 0f), attackTurn * attackTurnMultiplier * deltaTime);
         }
         else if (!movementLocked && facing.sqrMagnitude > 0.01f)
         {
@@ -663,6 +678,8 @@ public class PlayerMovement : MonoBehaviour
                 1f - Mathf.Exp(
                     -rotationSpeed * deltaTime));
         }
+
+        if (attackTurn <= 0f) { attackLookTracking = false; attackLookVelocity = 0f; }
 
         bool jumpedThisFrame = false;
 
