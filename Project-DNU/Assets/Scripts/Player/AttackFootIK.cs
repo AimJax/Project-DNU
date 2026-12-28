@@ -27,6 +27,9 @@ public sealed class AttackFootIK : MonoBehaviour
     private Vector3 leftLanding, rightLanding;
     private Quaternion leftLandingRotation, rightLandingRotation;
     private bool leftLocked, rightLocked;
+    private Quaternion stanceHeading;
+    private float stanceWidth;
+    private float crossingRelease = 1f;
     private readonly RaycastHit[] obstacleHits = new RaycastHit[32];
 
     public void Initialize(Animator source, Transform playerRoot, PlayerMovement playerMovement)
@@ -89,7 +92,7 @@ public sealed class AttackFootIK : MonoBehaviour
         float target = local && !movement.IsPhysicallyGrounded ? 0f : desiredWeight;
         Vector3 l = animator.GetIKPosition(AvatarIKGoal.LeftFoot);
         Vector3 r = animator.GetIKPosition(AvatarIKGoal.RightFoot);
-        if (phase >= 0 && target > 0.001f && (capturedPhase != phase || !captured))
+        if (phase >= 0 && target > 0.001f && (capturedPhase != phase || (!captured && crossingRelease > 0.001f)))
         {
             // Reuse the last solved contacts across rapid attack changes.
             leftAnchor = captured && weight > 0.01f ? lastLeft : l;
@@ -100,6 +103,9 @@ public sealed class AttackFootIK : MonoBehaviour
             rightHeight = FootHeight(r);
             origin = root.position;
             captureHeading = root.rotation;
+            stanceHeading = root.rotation;
+            stanceWidth = Mathf.Clamp(Vector3.Dot(rightAnchor - leftAnchor, root.right), 0.16f, 0.38f);
+            crossingRelease = 1f;
             leftLocked = rightLocked = false;
             stepDirection = Vector3.ProjectOnPlane(root.forward, Vector3.up).normalized;
             allowedDistance = stepDistance;
@@ -127,12 +133,21 @@ public sealed class AttackFootIK : MonoBehaviour
             capturedPhase = phase;
             hasTargets = false;
         }
+        // If a turn outruns the supported stance, release once for this attack.
+        // Never re-engage mid-step merely because the camera turns back.
+        if (captured)
+        {
+            float separation = Vector3.Dot(finalRight - finalLeft, root.right);
+            if (hasTargets && separation < stanceWidth * 0.35f)
+                crossingRelease = Mathf.Min(crossingRelease, Mathf.InverseLerp(0f, stanceWidth * 0.35f, separation));
+            target *= crossingRelease;
+        }
         weight = Mathf.MoveTowards(weight, target, dt / (target > weight ? Mathf.Max(0.01f, engageTime) : 0.12f));
         if (!captured || weight <= 0.001f)
         {
             captured = false;
             hasTargets = false;
-            if (phase < 0) capturedPhase = -1;
+            if (phase < 0) { capturedPhase = -1; crossingRelease = 1f; }
             pelvisOffset = 0f;
             animator.SetIKPositionWeight(AvatarIKGoal.LeftFoot, 0f);
             animator.SetIKPositionWeight(AvatarIKGoal.RightFoot, 0f);
@@ -162,20 +177,32 @@ public sealed class AttackFootIK : MonoBehaviour
         // Heavy retains its proven displacement-driven trajectory. Light attacks use fixed landing targets.
         bool heavy = stepDistance >= 0.59f;
         Vector3 stride = heavy ? travel : stepDirection * allowedDistance;
-        float yaw = Quaternion.Angle(captureHeading, root.rotation);
-        // Keep each contact's own destination. Only the airborne or not-yet-started
-        // foot can steer; after the landing lock it cannot chase camera movement.
-        Quaternion headingDelta = root.rotation * Quaternion.Inverse(captureHeading);
-        Vector3 baseTravel = heavy ? travel : root.forward * allowedDistance;
-        Vector3 leftGoal = origin + headingDelta * (leftAnchor - origin) + baseTravel;
-        Vector3 rightGoal = origin + headingDelta * (rightAnchor - origin) + baseTravel;
-        if (yaw < 8f) { leftGoal = leftAnchor + stride; rightGoal = rightAnchor + stride; }
+        // Filter the stance heading, not the gameplay heading.
+        stanceHeading = Quaternion.Slerp(stanceHeading, root.rotation, 1f - Mathf.Exp(-dt / 0.065f));
+        float yaw = Quaternion.Angle(captureHeading, stanceHeading);
+        float steer = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(4f, 18f, yaw));
+        Quaternion headingDelta = stanceHeading * Quaternion.Inverse(captureHeading);
+        Vector3 baseTravel = heavy ? travel : (stanceHeading * Vector3.forward) * allowedDistance;
+        Vector3 leftGoal = Vector3.Lerp(leftAnchor + stride,
+            origin + headingDelta * (leftAnchor - origin) + baseTravel, steer);
+        Vector3 rightGoal = Vector3.Lerp(rightAnchor + stride,
+            origin + headingDelta * (rightAnchor - origin) + baseTravel, steer);
+        Vector3 side = stanceHeading * Vector3.right;
+        // Constrain the destinations together, preserving a locked contact.
+        Separate(ref leftGoal, ref rightGoal, side, stanceWidth, leftLocked, rightLocked);
+        if (leftLocked) leftGoal = leftLanding;
+        if (rightLocked) rightGoal = rightLanding;
+        Separate(ref leftGoal, ref rightGoal, side, stanceWidth, leftLocked, rightLocked);
         UpdateLanding(ref leftLanding, ref leftLandingRotation, ref leftLocked, leftGoal,
-            headingDelta * leftRotation, lp, dt);
+            Quaternion.Slerp(leftRotation, headingDelta * leftRotation, steer), lp, dt);
         UpdateLanding(ref rightLanding, ref rightLandingRotation, ref rightLocked, rightGoal,
-            headingDelta * rightRotation, rp, dt);
+            Quaternion.Slerp(rightRotation, headingDelta * rightRotation, steer), rp, dt);
         Vector3 lt = Vector3.Lerp(leftAnchor, leftLanding, lp);
         Vector3 rt = Vector3.Lerp(rightAnchor, rightLanding, rp);
+        // Protect the actual swing paths as well as their endpoints.
+        // Only move airborne contacts; never drag a supporting foot sideways.
+        Separate(ref lt, ref rt, root.right, stanceWidth * 0.65f,
+            lp <= 0.001f || lp >= 0.999f, rp <= 0.001f || rp >= 0.999f);
         float lift = heavy ? Mathf.Min(0.12f, travel.magnitude * 0.35f) : stepLift * Mathf.Clamp01(allowedDistance / Mathf.Max(0.01f, stepDistance));
         Quaternion lr = Quaternion.Slerp(leftRotation, leftLandingRotation, lp);
         Quaternion rr = Quaternion.Slerp(rightRotation, rightLandingRotation, rp);
@@ -200,8 +227,19 @@ public sealed class AttackFootIK : MonoBehaviour
     {
         if (locked) return;
         if (progress >= 0.85f) { locked = true; return; }
-        landing = Vector3.MoveTowards(landing, goal, dt * 3f);
-        rotation = Quaternion.RotateTowards(rotation, goalRotation, dt * 540f);
+        float follow = (1f - Mathf.Exp(-dt / 0.055f)) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.60f, 0.85f, progress)));
+        landing = Vector3.Lerp(landing, goal, follow);
+        rotation = Quaternion.Slerp(rotation, goalRotation, follow);
+    }
+
+    private static void Separate(ref Vector3 left, ref Vector3 right, Vector3 side,
+        float minimum, bool leftFixed, bool rightFixed)
+    {
+        float deficit = minimum - Vector3.Dot(right - left, side);
+        if (deficit <= 0f || (leftFixed && rightFixed)) return;
+        if (leftFixed) right += side * deficit;
+        else if (rightFixed) left -= side * deficit;
+        else { left -= side * (deficit * 0.5f); right += side * (deficit * 0.5f); }
     }
 
     private void Constrain(ref Vector3 point, ref Quaternion rotation, float height, float lift)
