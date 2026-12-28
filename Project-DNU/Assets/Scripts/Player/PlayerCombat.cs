@@ -37,7 +37,11 @@ public sealed class PlayerCombat : NetworkBehaviour
     private float diagnosticDamageTime;
     private Vector3 diagnosticDamagePoint;
     private float diagnosticDamage;
-    private Vector3 previousBladeBase, previousBladeTip;
+    private Vector3 previousGrip;
+    private Quaternion previousSwordRotation;
+    [SerializeField, Min(0f)] private float contactMargin = 0.025f;
+    private float ContactRadius => Mathf.Max(0.005f, bladeRadius + contactMargin);
+    private readonly RaycastHit[] obstructionHits = new RaycastHit[32];
     private float previousBladeFrame;
     private int previousBladePhase = -1;
     private int hurtboxMask;
@@ -279,7 +283,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         a[axis] = bounds.min[axis]; b[axis] = bounds.max[axis];
         // Sword origin is the calibrated grip; the farther endpoint is the tip.
         if (a.sqrMagnitude > b.sqrMagnitude) { Vector3 temp = a; a = b; b = temp; }
-        bladeBaseLocal = namedBlade ? a : Vector3.Lerp(a, b, 0.25f);
+        bladeBaseLocal = namedBlade ? a : Vector3.Lerp(a, b, 0.15f);
         bladeTipLocal = b;
         return (bladeTipLocal - bladeBaseLocal).sqrMagnitude > 0.0001f;
     }
@@ -314,49 +318,55 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         Vector3 a = sword.TransformPoint(bladeBaseLocal);
         Vector3 b = sword.TransformPoint(bladeTipLocal);
+        Vector3 grip = sword.position;
+        Quaternion rotation = sword.rotation;
         float frame = PhaseFrame;
         bool same = previousBladeValid && previousBladePhase == (int)Current && frame >= previousBladeFrame;
         if (same && frame > previousBladeFrame && previousBladeFrame < end && frame >= start)
         {
             float from = Mathf.Clamp01((start - previousBladeFrame) / (frame - previousBladeFrame));
             float to = Mathf.Clamp01((end - previousBladeFrame) / (frame - previousBladeFrame));
-            Vector3 a0 = Vector3.Lerp(previousBladeBase, a, from);
-            Vector3 b0 = Vector3.Lerp(previousBladeTip, b, from);
-            Vector3 a1 = Vector3.Lerp(previousBladeBase, a, to);
-            Vector3 b1 = Vector3.Lerp(previousBladeTip, b, to);
-            float travel = Mathf.Max(Vector3.Distance(a0, a1), Vector3.Distance(b0, b1));
-            // Reject discontinuous teleports instead of sweeping across the map.
-            if (travel <= 4f)
+            float translation = Vector3.Distance(previousGrip, grip);
+            float angle = Quaternion.Angle(previousSwordRotation, rotation) * Mathf.Deg2Rad;
+            float reach = Mathf.Max(Vector3.Distance(a, grip), Vector3.Distance(b, grip));
+            float travel = translation + angle * reach;
+            if (translation <= 2f && travel <= 5f)
             {
                 Physics.SyncTransforms();
-                int steps = Mathf.Clamp(Mathf.CeilToInt(travel / Mathf.Max(0.005f, bladeRadius)), 1, 256);
+                int steps = Mathf.Clamp(Mathf.CeilToInt(travel * (to - from) / ContactRadius), 1, 256);
+                Vector3 localA = Quaternion.Inverse(rotation) * (a - grip);
+                Vector3 localB = Quaternion.Inverse(rotation) * (b - grip);
                 for (int i = 0; i <= steps; i++)
                 {
-                    float t = (float)i / steps;
-                    SampleBlade(Vector3.Lerp(a0, a1, t), Vector3.Lerp(b0, b1, t), damage);
+                    float t = Mathf.Lerp(from, to, (float)i / steps);
+                    Vector3 g = Vector3.Lerp(previousGrip, grip, t);
+                    Quaternion q = Quaternion.Slerp(previousSwordRotation, rotation, t);
+                    SampleBlade(g + q * localA, g + q * localB, damage, g);
                 }
             }
         }
         else if (frame >= start && frame < end)
         {
             Physics.SyncTransforms();
-            SampleBlade(a, b, damage);
+            SampleBlade(a, b, damage, grip);
         }
-        previousBladeBase = a;
-        previousBladeTip = b;
+        previousGrip = grip;
+        previousSwordRotation = rotation;
         previousBladeFrame = frame;
         previousBladePhase = (int)Current;
         previousBladeValid = true;
     }
 
-    private void SampleBlade(Vector3 a, Vector3 b, float damage)
+    private void SampleBlade(Vector3 a, Vector3 b, float damage, Vector3 grip)
     {
         diagnosticSamples++;
-        int count = Physics.OverlapCapsuleNonAlloc(a, b, bladeRadius, bladeHits, hurtboxMask, QueryTriggerInteraction.Collide);
+        // Include the short grip-to-blade gap for point-blank contact, never extend beyond the tip.
+        Vector3 contactBase = Vector3.Distance(grip, a) <= 0.30f ? grip : a;
+        int count = Physics.OverlapCapsuleNonAlloc(contactBase, b, ContactRadius, bladeHits, hurtboxMask, QueryTriggerInteraction.Collide);
         Collider[] hits = bladeHits;
         if (count == bladeHits.Length)
         {
-            hits = Physics.OverlapCapsule(a, b, bladeRadius, hurtboxMask, QueryTriggerInteraction.Collide);
+            hits = Physics.OverlapCapsule(contactBase, b, ContactRadius, hurtboxMask, QueryTriggerInteraction.Collide);
             count = hits.Length;
         }
         diagnosticOverlaps += count;
@@ -368,6 +378,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             Transform target = box.CharacterRoot;
             if (target == null || target == transform || target.IsChildOf(transform) ||
                 transform.IsChildOf(target) || swingTargets.Contains(target)) continue;
+            if (BlockedByEnvironment(grip, box.HurtboxCollider.ClosestPoint(grip), target)) continue;
             // Stable region selection for simultaneous overlaps: highest multiplier, then enum order.
             if (!sampleTargets.TryGetValue(target, out CombatHurtbox prior) ||
                 box.DamageMultiplier > prior.DamageMultiplier ||
@@ -391,6 +402,29 @@ public sealed class PlayerCombat : NetworkBehaviour
             }
             else { diagnosticRejected++; diagnosticLast = $"Resolver rejected {entry.Key.name}"; }
         }
+    }
+
+    private bool BlockedByEnvironment(Vector3 origin, Vector3 contact, Transform target)
+    {
+        Vector3 delta = contact - origin;
+        float distance = delta.magnitude;
+        if (distance <= 0.001f) return false;
+        int count = Physics.RaycastNonAlloc(origin, delta / distance, obstructionHits, distance,
+            ~hurtboxMask, QueryTriggerInteraction.Ignore);
+        RaycastHit[] hits = obstructionHits;
+        if (count == obstructionHits.Length)
+        {
+            hits = Physics.RaycastAll(origin, delta / distance, distance, ~hurtboxMask, QueryTriggerInteraction.Ignore);
+            count = hits.Length;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            Transform obstacle = hits[i].collider.transform;
+            if (obstacle == transform || obstacle.IsChildOf(transform) ||
+                obstacle == target || obstacle.IsChildOf(target)) continue;
+            return true;
+        }
+        return false;
     }
 
     [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Server)]
@@ -448,8 +482,8 @@ public sealed class PlayerCombat : NetworkBehaviour
             for (int i = 0; i < 12; i++)
             {
                 float t = i * Mathf.PI * 2f / 12f, n = (i + 1) * Mathf.PI * 2f / 12f;
-                Vector3 x = (u * Mathf.Cos(t) + v * Mathf.Sin(t)) * bladeRadius;
-                Vector3 y = (u * Mathf.Cos(n) + v * Mathf.Sin(n)) * bladeRadius;
+                Vector3 x = (u * Mathf.Cos(t) + v * Mathf.Sin(t)) * ContactRadius;
+                Vector3 y = (u * Mathf.Cos(n) + v * Mathf.Sin(n)) * ContactRadius;
                 DrawDiagnosticLine(cam, a + x, a + y, color);
                 DrawDiagnosticLine(cam, b + x, b + y, color);
                 if (i % 3 == 0) DrawDiagnosticLine(cam, a + x, b + x, color);
