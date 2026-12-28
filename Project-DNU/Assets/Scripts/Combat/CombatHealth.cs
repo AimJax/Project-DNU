@@ -21,8 +21,75 @@ public sealed class CombatHealth : NetworkBehaviour
     private float trainingRegenClock;
     private bool trainingDummy;
 
+    private readonly NetworkVariable<double> receivedUntil = new NetworkVariable<double>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private double offlineReceivedUntil;
+    private double ImpactClock => IsSpawned ? NetworkManager.ServerTime.Time : Time.unscaledTimeAsDouble;
+    private Animator impactAnimator;
+    private PlayerCombat impactCombat;
+    private Transform recoilBone;
+    private Quaternion recoilOriginal, recoilApplied;
+    private bool recoilWritten;
+    private float recoilStart = -100f, recoilStrength;
+    private Vector3 recoilDirection;
+    public float ReceivedImpactRate
+    {
+        get
+        {
+            double left = (IsSpawned ? receivedUntil.Value : offlineReceivedUntil) - ImpactClock;
+            return left <= 0 ? 1f : Mathf.Lerp(0.035f, 1f, Mathf.SmoothStep(0f, 1f, 1f - Mathf.Clamp01((float)left / 0.035f)));
+        }
+    }
+
+    public void ReceiveImpact(Vector3 direction, float strength)
+    {
+        if (!CanModifyHealth()) return;
+        double until = ImpactClock + Mathf.Lerp(0.075f, 0.155f, strength);
+        if (IsSpawned) { receivedUntil.Value = Math.Max(receivedUntil.Value, until); ReceiveImpactRpc(direction, strength); }
+        else { offlineReceivedUntil = Math.Max(offlineReceivedUntil, until); PresentRecoil(direction, strength); }
+    }
+
+    [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
+    private void ReceiveImpactRpc(Vector3 direction, float strength) => PresentRecoil(direction, strength);
+
+    private void PresentRecoil(Vector3 direction, float strength)
+    {
+        recoilDirection = direction;
+        recoilStrength = strength;
+        recoilStart = Time.unscaledTime;
+    }
+
+    private void RestoreRecoil()
+    {
+        if (recoilWritten && recoilBone != null && Quaternion.Angle(recoilBone.localRotation, recoilApplied) < 0.01f)
+            recoilBone.localRotation = recoilOriginal;
+        recoilWritten = false;
+    }
+
+    private void LateUpdate()
+    {
+        if (recoilBone == null) return;
+        float t = (Time.unscaledTime - recoilStart) / 0.32f;
+        if (t < 0f || t >= 1f) return;
+        float weight = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t)) * recoilStrength;
+        Vector3 axis = Vector3.Cross(Vector3.up, recoilDirection);
+        if (axis.sqrMagnitude < 0.001f) return;
+        recoilOriginal = recoilBone.localRotation;
+        Quaternion world = Quaternion.AngleAxis(18f * weight, axis.normalized) * recoilBone.rotation;
+        recoilBone.rotation = world;
+        recoilApplied = recoilBone.localRotation;
+        recoilWritten = true;
+    }
+
+    private void OnDisable()
+    {
+        RestoreRecoil();
+        if (impactAnimator != null && impactCombat == null) impactAnimator.speed = 1f;
+    }
+
     private void Update()
     {
+        RestoreRecoil();
+        if (impactAnimator != null && impactCombat == null) impactAnimator.speed = ReceivedImpactRate;
         if (!trainingDummy || trainingRegenerationPerSecond <= 0f || !CanModifyHealth()) return;
         if (CurrentHealth >= MaxHealth) { trainingRegenClock = 0f; return; }
         trainingRegenClock += Time.deltaTime;
@@ -49,6 +116,9 @@ public sealed class CombatHealth : NetworkBehaviour
     private void Awake()
     {
         offlineHealth = maxHealth;
+        impactCombat = GetComponent<PlayerCombat>();
+        impactAnimator = GetComponentInChildren<Animator>(true);
+        if (impactAnimator != null && impactAnimator.isHuman) recoilBone = impactAnimator.GetBoneTransform(HumanBodyBones.Chest) ?? impactAnimator.GetBoneTransform(HumanBodyBones.Spine);
         trainingDummy = GetComponent<PlayerMovement>() == null && gameObject.name.StartsWith("PF_CombatDummy", StringComparison.Ordinal);
     }
 

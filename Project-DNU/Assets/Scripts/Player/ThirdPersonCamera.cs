@@ -174,6 +174,8 @@ public class ThirdPersonCamera : MonoBehaviour
         transform.position =
             pivot + direction * actualDistance;
 
-        transform.rotation = rotation;
+        float impulse = combat != null ? combat.CameraImpact : 0f;
+        // Rotation-only impulse preserves camera collision clearance and never feeds back into aim.
+        transform.rotation = rotation * Quaternion.Euler(-1.4f * impulse, 0.65f * impulse * Mathf.Sin(Time.unscaledTime * 70f), 0f);
     }
 }

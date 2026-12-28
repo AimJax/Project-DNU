@@ -58,6 +58,97 @@ public sealed class PlayerCombat : NetworkBehaviour
     private double CombatClock => IsSpawned ? NetworkManager.ServerTime.Time : Time.unscaledTimeAsDouble;
     private bool HitstopActive => CombatClock < (IsSpawned ? networkHitstopUntil.Value : offlineHitstopUntil);
     private float attackPlaybackRate = 1f;
+    private float impactLocalStart = -100f;
+    private float impactStrength;
+    private TrailRenderer strikeTrail;
+    private Material strikeMaterial;
+    public float CameraImpact => impactStrength * Mathf.Pow(1f - Mathf.Clamp01((Time.unscaledTime - impactLocalStart) / 0.18f), 2f);
+    private float ImpactRate
+    {
+        get
+        {
+            double left = (IsSpawned ? networkHitstopUntil.Value : offlineHitstopUntil) - CombatClock;
+            float duration = Current == Phase.Light ? 0.085f : Current == Phase.Light2 ? 0.075f : Current == Phase.Light3 ? 0.115f : 0.155f;
+            if (left <= 0) return 1f;
+            float t = Mathf.Clamp01(1f - (float)left / duration);
+            if (t < 0.12f) return Mathf.Lerp(1f, 0.035f, Mathf.SmoothStep(0f, 1f, t / 0.12f));
+            if (t < 0.72f) return 0.035f;
+            return Mathf.Lerp(0.035f, 1f, Mathf.SmoothStep(0f, 1f, (t - 0.72f) / 0.28f));
+        }
+    }
+    private float CombinedImpactRate => Mathf.Min(ImpactRate, health != null ? health.ReceivedImpactRate : 1f);
+
+    private void PresentImpact(Vector3 point, Vector3 direction, float strength)
+    {
+        impactLocalStart = Time.unscaledTime;
+        impactStrength = strength;
+        if (Application.isBatchMode) return;
+        Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+        if (shader == null) shader = Shader.Find("Sprites/Default");
+        if (shader == null) return;
+        GameObject fx = new GameObject("Sword impact");
+        fx.transform.position = point;
+        fx.transform.rotation = Quaternion.LookRotation(direction.sqrMagnitude > 0.001f ? direction : transform.forward);
+        ParticleSystem ps = fx.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = ps.main;
+        main.loop = false; main.duration = 0.12f; main.startLifetime = new ParticleSystem.MinMaxCurve(0.09f, 0.19f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(1.5f, 3.5f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.065f);
+        main.startColor = new Color(1f, 0.83f, 0.55f, 1f);
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        var emission = ps.emission; emission.rateOverTime = 0f;
+        var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Cone; shape.angle = 35f; shape.radius = 0.025f;
+        var renderer = ps.GetComponent<ParticleSystemRenderer>();
+        Material material = new Material(shader);
+        renderer.sharedMaterial = material;
+        ps.Play(); ps.Emit(strength > 0.7f ? 18 : 9);
+        Destroy(fx, 0.5f); Destroy(material, 0.5f);
+    }
+
+    [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
+    private void ImpactPresentationRpc(Vector3 point, Vector3 direction, float strength)
+    {
+        PresentImpact(point, direction, strength);
+    }
+
+    private void UpdateStrikeTrail(bool inHand)
+    {
+        if (Application.isBatchMode || !bladeReady) return;
+        if (strikeTrail == null)
+        {
+            Shader shader = Shader.Find("Sprites/Default");
+            if (shader == null) return;
+            GameObject tip = new GameObject("Strike trail");
+            tip.transform.SetParent(sword, false);
+            tip.transform.localPosition = bladeTipLocal;
+            strikeTrail = tip.AddComponent<TrailRenderer>();
+            strikeMaterial = new Material(shader);
+            strikeTrail.sharedMaterial = strikeMaterial;
+            strikeTrail.time = 0.085f; strikeTrail.minVertexDistance = 0.025f;
+            strikeTrail.startWidth = 0.055f; strikeTrail.endWidth = 0f;
+            strikeTrail.startColor = new Color(0.9f, 0.95f, 1f, 0.35f);
+            strikeTrail.endColor = new Color(0.9f, 0.95f, 1f, 0f);
+            strikeTrail.emitting = false;
+        }
+        AnimatorStateInfo state = animator.IsInTransition(0) ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0);
+        float frames = Current == Phase.Light ? 19f : Current == Phase.Light2 ? 15f : Current == Phase.Light3 ? 39f : 72f;
+        float frame = state.normalizedTime * frames;
+        strikeTrail.emitting = inHand && state.fullPathHash == expectedAttackState && GetHitWindow(out float start, out float end, out _) && frame >= start - 2f && frame < end + 2f && CombinedImpactRate > 0.2f;
+    }
+
+    public override void OnDestroy()
+    {
+        if (strikeMaterial != null) Destroy(strikeMaterial);
+        base.OnDestroy();
+    }
+
+    private void OnDisable()
+    {
+        if (animator != null) animator.speed = 1f;
+        if (strikeTrail != null) { strikeTrail.emitting = false; strikeTrail.Clear(); }
+    }
+
     private bool hitstopIssued;
     private bool IsStrikePhase => Current == Phase.Light || Current == Phase.Light2 || Current == Phase.Light3 || Current == Phase.Heavy || Current == Phase.HeavyRepeat;
 
@@ -217,7 +308,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void Update()
     {
-        attackPlaybackRate = HitstopActive ? 0f : StrikeRate(attackPresentationElapsed * 30f);
+        attackPlaybackRate = CombinedImpactRate * StrikeRate(attackPresentationElapsed * 30f);
         if (Offline || (IsSpawned && IsServer))
             AdvancePhase();
 
@@ -241,7 +332,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             previousDiagnosticChord = chord;
         }
         PresentPhase();
-        attackPlaybackRate = HitstopActive ? 0f : StrikeRate(attackPresentationElapsed * 30f);
+        attackPlaybackRate = CombinedImpactRate * StrikeRate(attackPresentationElapsed * 30f);
         if (animator != null) animator.speed = attackPlaybackRate;
         attackPresentationElapsed += Time.deltaTime * attackPlaybackRate;
         if (handlingLayer >= 0)
@@ -268,6 +359,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             default: inHand = true; break;
         }
         AttachSword(inHand ? handSocket : hipSeat);
+        UpdateStrikeTrail(inHand);
         if (Offline || (IsSpawned && IsServer))
             EvaluateBlade(inHand);
         if ((Application.isEditor || Debug.isDebugBuild) && IsSpawned && IsServer && !IsOwner &&
@@ -356,7 +448,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void EvaluateBlade(bool inHand)
     {
         animationStrikeActive = false;
-        if (HitstopActive) return;
+        if (CombinedImpactRate < 0.1f) return;
         if (!bladeReady || !inHand || (health != null && health.IsDead) ||
             !GetHitWindow(out float start, out float end, out float damage))
         {
@@ -504,6 +596,13 @@ public sealed class PlayerCombat : NetworkBehaviour
             {
                 swingTargets.Add(entry.Key);
                 BeginStrikeHitstop();
+                Vector3 point = entry.Value.HurtboxCollider.ClosestPoint(sword.position);
+                Vector3 direction = (entry.Key.position - transform.position).normalized;
+                float strength = Current == Phase.Heavy || Current == Phase.HeavyRepeat ? 1f : Current == Phase.Light3 ? 0.7f : 0.45f;
+                CombatHealth victim = entry.Key.GetComponent<CombatHealth>();
+                if (victim != null) victim.ReceiveImpact(direction, strength);
+                if (IsSpawned) ImpactPresentationRpc(point, direction, strength);
+                else PresentImpact(point, direction, strength);
                 diagnosticHits++;
                 if (assisted) diagnosticAssistHits++;
                 if (!AttackActive) diagnosticOutsideHits++;
@@ -845,8 +944,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         if (!IsBusy)
             return;
-        if (HitstopActive) return;
-        remaining -= Time.deltaTime * (IsStrikePhase ? StrikeRate(PhaseFrame) : 1f);
+        remaining -= Time.deltaTime * CombinedImpactRate * (IsStrikePhase ? StrikeRate(PhaseFrame) : 1f);
         if (queuedAttack != 0 && TryExecuteQueuedAttack()) return;
         if (remaining > 0f)
             return;
