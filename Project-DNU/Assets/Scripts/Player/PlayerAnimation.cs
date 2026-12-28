@@ -21,6 +21,7 @@ public class PlayerAnimation : NetworkBehaviour
     [Header("Animation Settings")]
     [SerializeField] private float dampingTime = 0.12f;
     [SerializeField, Min(0f)] private float groundedLocomotionDamping = 0.05f;
+    [SerializeField, Min(0f)] private float groundedStoppingDamping = 0.09f;
     [SerializeField] private float idleThreshold = 0.08f;
 
     [Header("Crouch Animation Settings")]
@@ -366,7 +367,7 @@ public class PlayerAnimation : NetworkBehaviour
                 animator.SetFloat(
                     SpeedHash,
                     standingAnimationSpeed,
-                    grounded ? groundedLocomotionDamping : dampingTime,
+                    grounded ? (standingAnimationSpeed < animator.GetFloat(SpeedHash) ? groundedStoppingDamping : groundedLocomotionDamping) : dampingTime,
                     deltaTime);
 
                 animator.SetFloat(

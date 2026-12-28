@@ -28,6 +28,13 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField, Min(0.01f)] private float jogAccelerationTime = 0.18f;
     [SerializeField, Min(0.01f)] private float sprintAccelerationTime = 0.25f;
     [SerializeField, Min(0.01f)] private float stoppingTime = 0.18f;
+    [SerializeField, Min(0.01f)] private float walkStopTime = 0.25f;
+    [SerializeField, Min(0.01f)] private float jogStopTime = 0.30f;
+    [SerializeField, Min(0.01f)] private float sprintStopTime = 0.35f;
+    [SerializeField, Min(0.01f)] private float combatStopTime = 0.22f;
+    private float stopStartSpeed;
+    private float stopElapsed;
+    private float stopDuration;
     private float locomotionSpeed;
     private float locomotionTarget;
     private float locomotionRate;
@@ -35,6 +42,9 @@ public class PlayerMovement : MonoBehaviour
 
     private void ResetLocomotionResponse()
     {
+        stopStartSpeed = 0f;
+        stopElapsed = 0f;
+        stopDuration = 0f;
         locomotionSpeed = 0f;
         locomotionTarget = 0f;
         locomotionRate = 0f;
@@ -705,8 +715,26 @@ public class PlayerMovement : MonoBehaviour
             else
                 target = 0f;
 
-            if (!Mathf.Approximately(target, locomotionTarget))
+            if (target <= 0f && locomotionSpeed > 0f)
             {
+                if (stopDuration <= 0f)
+                {
+                    stopStartSpeed = locomotionSpeed;
+                    stopElapsed = 0f;
+                    stopDuration = Mathf.Max(0.01f, CombatMovementActive ? combatStopTime :
+                        locomotionSpeed > runSpeed + 0.01f ? sprintStopTime :
+                        locomotionSpeed > walkSpeed + 0.01f ? jogStopTime : walkStopTime);
+                }
+                stopElapsed += deltaTime;
+                float t = Mathf.Clamp01(stopElapsed / stopDuration);
+                locomotionSpeed = Mathf.Lerp(stopStartSpeed, 0f, Mathf.SmoothStep(0f, 1f, t));
+                locomotionTarget = 0f;
+            }
+            else
+            {
+                stopDuration = 0f;
+                if (!Mathf.Approximately(target, locomotionTarget))
+                {
                 float duration = target < locomotionSpeed ? stoppingTime :
                     sprinting ? sprintAccelerationTime : walking || CombatMovementActive ? walkAccelerationTime : jogAccelerationTime;
                 // Use the full gait speed as the acceleration scale, so analog input
@@ -715,12 +743,14 @@ public class PlayerMovement : MonoBehaviour
                 locomotionRate = scale / Mathf.Max(0.01f, duration);
                 locomotionTarget = target;
             }
-            locomotionSpeed = Mathf.MoveTowards(locomotionSpeed, target, locomotionRate * deltaTime);
+                locomotionSpeed = Mathf.MoveTowards(locomotionSpeed, target, locomotionRate * deltaTime);
+            }
             planarVelocity = locomotionDirection * locomotionSpeed;
         }
         else
         {
             // Preserve existing crouch and airborne control; seed the next grounded ramp.
+            stopDuration = 0f;
             locomotionSpeed = planarVelocity.magnitude;
             locomotionTarget = locomotionSpeed;
             locomotionRate = Mathf.Max(speed, 0.1f) / Mathf.Max(0.01f, jogAccelerationTime);
