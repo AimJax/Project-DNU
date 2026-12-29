@@ -1,7 +1,7 @@
 using UnityEngine;
 using Unity.Netcode;
 
-public enum CombatDefenseResult : byte { None, Block, Parry }
+public enum CombatDefenseResult : byte { None, Block, Parry, Dodge }
 
 public static class CombatDamageResolver
 {
@@ -39,7 +39,7 @@ public static class CombatDamageResolver
             if (defender != null)
             {
                 defense = defender.ResolveIncomingMelee(attackerRoot);
-                if (defense == CombatDefenseResult.Parry) return true;
+                if (defense == CombatDefenseResult.Parry || defense == CombatDefenseResult.Dodge) return true;
                 if (defense == CombatDefenseResult.Block)
                 {
                     regionalDamage *= defender.BlockDamageMultiplier;

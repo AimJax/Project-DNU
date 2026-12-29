@@ -153,7 +153,7 @@ public sealed class CombatHealth : NetworkBehaviour
 
     public bool TryApplyDamage(float amount)
     {
-        if (!CanModifyHealth() || IsDead)
+        if (!CanModifyHealth() || IsDead || (impactCombat != null && impactCombat.DodgeInvulnerable))
             return false;
 
         if (float.IsNaN(amount) ||

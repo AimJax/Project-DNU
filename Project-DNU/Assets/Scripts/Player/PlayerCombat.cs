@@ -13,7 +13,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         Stowed, Drawing, Relaxed, Stowing, QuickLight, QuickHeavy,
         Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2, Ready, HeavyRepeat,
-        Parry, BlockEnter, BlockIdle, BlockExit, BlockReaction, ParryReaction
+        Parry, BlockEnter, BlockIdle, BlockExit, BlockReaction, ParryReaction,
+        DodgeForward, DodgeForwardRight, DodgeRight, DodgeBackwardRight, DodgeBackward, DodgeBackwardLeft, DodgeLeft, DodgeForwardLeft,
+        DodgeRollForward, DodgeRollForwardRight, DodgeRollRight, DodgeRollBackwardRight, DodgeRollBackward, DodgeRollBackwardLeft, DodgeRollLeft, DodgeRollForwardLeft
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -34,6 +36,37 @@ public sealed class PlayerCombat : NetworkBehaviour
     private float guardPressedAt;
     private bool guardClassifying, guardHoldSent;
     private double pendingParryUntil;
+    [Header("Evasion")]
+    [SerializeField, Min(0.1f)] private float quickstepDistance = 1.5f;
+    [SerializeField, Min(0.1f)] private float dodgeRollDistance = 2.9f;
+    [SerializeField, Range(0.05f, 0.5f)] private float dodgeBufferSeconds = 0.25f;
+    private readonly NetworkVariable<Vector3> networkDodgeDirection = new NetworkVariable<Vector3>(
+        Vector3.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private Vector3 offlineDodgeDirection;
+    private byte bufferedDodge;
+    private Vector3 bufferedDodgeDirection;
+    private double bufferedDodgeExpires;
+    private bool dodgeReturnRelaxed;
+    private InputAction dodgeStepAction, dodgeRollAction;
+    private static bool IsDodgePhase(Phase phase) => phase >= Phase.DodgeForward && phase <= Phase.DodgeRollForwardLeft;
+    public bool IsDodging => IsDodgePhase(Current);
+    private bool IsDodgeRoll => Current >= Phase.DodgeRollForward && IsDodging;
+    public bool DodgeInvulnerable => (Offline || (IsSpawned && IsServer)) && IsDodging &&
+        (IsDodgeRoll ? PhaseFrame >= 5f && PhaseFrame < 18f : PhaseFrame >= 3f && PhaseFrame < 11f);
+    private Vector3 DodgeWorldDirection => IsSpawned ? networkDodgeDirection.Value : offlineDodgeDirection;
+    private static float DodgeDuration(Phase phase)
+    {
+        int i = (int)phase - (int)Phase.DodgeForward;
+        if (i < 0 || i >= 16) return 0f;
+        if (i < 8) return 17f / 30f;
+        return (i == 8 || i == 9 || i == 15 ? 24f : 25f) / 30f;
+    }
+    private bool CanInterruptForDodge()
+    {
+        if (IsDodging) return false;
+        if (Current == Phase.BlockIdle || Current == Phase.BlockEnter) return true;
+        return CanInterruptForDefense();
+    }
     private AudioSource defenseAudio;
     private double nextParryAllowedAt;
     private bool guardHeld, previousGuard;
@@ -65,6 +98,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         if (!(Offline || (IsSpawned && IsServer)) || attackerRoot == null ||
             health == null || health.IsDead || !WeaponDrawn) return CombatDefenseResult.None;
+        if (DodgeInvulnerable) return CombatDefenseResult.Dodge;
         Vector3 toward = attackerRoot.position - transform.position;
         toward.y = 0f;
         Vector3 forward = transform.forward;
@@ -267,6 +301,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (animator != null) animator.speed = 1f;
         if (strikeTrail != null) { strikeTrail.emitting = false; strikeTrail.Clear(); }
         CancelTurn();
+        bufferedDodge = 0;
     }
 
     // Owner drives yaw, matching the existing owner-controlled movement path.
@@ -443,7 +478,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     }
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed && Current != Phase.Ready;
     public bool InCombat => Current == Phase.Ready || Current == Phase.Light || (Current == Phase.Heavy || Current == Phase.HeavyRepeat) ||
-        Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3 || IsDefense(Current);
+        Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3 ||
+        IsDefense(Current) || IsDodging;
 
     private void Awake()
     {
@@ -479,8 +515,10 @@ public sealed class PlayerCombat : NetworkBehaviour
         presented = -1;
         inputReady = false;
         previousGuard = false;
+        bufferedDodge = 0;
         if (IsServer)
         {
+            networkDodgeDirection.Value = Vector3.zero;
             guardHeld = false;
             nextParryAllowedAt = 0;
             if (animator != null) animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -499,6 +537,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         previousGuard = false;
         guardClassifying = guardHoldSent = false;
         pendingParryUntil = 0;
+        bufferedDodge = 0;
+        offlineDodgeDirection = Vector3.zero;
         nextParryAllowedAt = 0;
         offlineHitstopUntil = 0;
         if (animator != null) animator.speed = 1f;
@@ -803,6 +843,11 @@ public sealed class PlayerCombat : NetworkBehaviour
                 Vector3 point = entry.Value.HurtboxCollider.ClosestPoint(sword.position);
                 Vector3 direction = (entry.Key.position - transform.position).normalized;
                 float strength = Current == Phase.Heavy || Current == Phase.HeavyRepeat ? 1f : Current == Phase.Light3 ? 0.7f : 0.45f;
+                if (defense == CombatDefenseResult.Dodge)
+                {
+                    diagnosticLast = "Evaded " + entry.Key.name;
+                    continue;
+                }
                 if (defense == CombatDefenseResult.Parry) ReceiveParryRebound(-direction);
                 else if (defense == CombatDefenseResult.Block) BeginDefensiveHitstop(0.06f);
                 else BeginStrikeHitstop();
@@ -1071,7 +1116,18 @@ public sealed class PlayerCombat : NetworkBehaviour
             else Request(3);
             guardClassifying = guardHoldSent = false;
         }
-        if (!guard && !IsDefense(Current) && (!IsBusy || CanBufferAttack) && CanStart())
+        if (dodgeStepAction == null) dodgeStepAction = input.actions.FindAction("Gameplay/Crouch", false);
+        if (dodgeRollAction == null) dodgeRollAction = input.actions.FindAction("Gameplay/Jump", false);
+        bool rollPressed = dodgeRollAction != null && dodgeRollAction.WasPressedThisFrame();
+        bool stepPressed = dodgeStepAction != null && dodgeStepAction.WasPressedThisFrame();
+        bool dodgePressed = WeaponDrawn && (rollPressed || stepPressed);
+        if (dodgePressed)
+        {
+            charging = false;
+            RequestDodge(rollPressed, movement.GetCameraRelativeDodgeDirection());
+        }
+        if (!dodgePressed && !guard && !IsDodging && !IsDefense(Current) &&
+            (!IsBusy || CanBufferAttack) && CanStart())
         {
             if (!IsBusy && draw && !previousDraw)
             {
@@ -1111,6 +1167,53 @@ public sealed class PlayerCombat : NetworkBehaviour
             Accept(action);
         else if (IsSpawned && IsOwner)
             RequestCombatRpc(action);
+    }
+
+    private void RequestDodge(bool roll, Vector3 direction)
+    {
+        if (!WeaponDrawn || !CanStart() || IsDodging) return;
+        if (Offline || (IsSpawned && IsServer)) AcceptDodge(roll, direction);
+        else if (IsSpawned && IsOwner) RequestDodgeRpc(roll, direction);
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void RequestDodgeRpc(bool roll, Vector3 direction) => AcceptDodge(roll, direction);
+
+    private void AcceptDodge(bool roll, Vector3 direction)
+    {
+        if (!WeaponDrawn || !CanStart() || IsDodging ||
+            float.IsNaN(direction.x) || float.IsNaN(direction.y) || float.IsNaN(direction.z) ||
+            float.IsInfinity(direction.x) || float.IsInfinity(direction.y) || float.IsInfinity(direction.z))
+            return;
+        direction.y = 0f;
+        if (direction.sqrMagnitude < 0.5f || direction.sqrMagnitude > 1.5f) return;
+        direction.Normalize();
+        if (CanInterruptForDodge()) StartDodge(roll, direction);
+        else if (IsStrikePhase || Current == Phase.Recovery || Current == Phase.Recovery2)
+        {
+            bufferedDodge = (byte)(roll ? 2 : 1);
+            bufferedDodgeDirection = direction;
+            bufferedDodgeExpires = CombatClock + dodgeBufferSeconds;
+        }
+    }
+
+    private void StartDodge(bool roll, Vector3 direction)
+    {
+        Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+        if (forward.sqrMagnitude < 0.001f) forward = Vector3.forward;
+        Vector3 right = new Vector3(forward.z, 0f, -forward.x);
+        float radians = Mathf.Atan2(Vector3.Dot(direction, right), Vector3.Dot(direction, forward));
+        int octant = (Mathf.RoundToInt(radians * Mathf.Rad2Deg / 45f) + 8) % 8;
+        float angle = octant * Mathf.PI / 4f;
+        Vector3 snapped = (forward * Mathf.Cos(angle) + right * Mathf.Sin(angle)).normalized;
+        if (IsSpawned) networkDodgeDirection.Value = snapped;
+        else offlineDodgeDirection = snapped;
+        dodgeReturnRelaxed = Current == Phase.Relaxed || Current == Phase.ExitCombat;
+        bufferedDodge = 0;
+        pendingParryUntil = 0;
+        guardHeld = false;
+        CancelTurn();
+        SetPhase((Phase)((int)(roll ? Phase.DodgeRollForward : Phase.DodgeForward) + octant));
     }
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
@@ -1191,6 +1294,12 @@ public sealed class PlayerCombat : NetworkBehaviour
             offlinePhase = phase;
 
         queuedAttack = 0;
+        if (IsDodgePhase(phase))
+        {
+            remaining = DodgeDuration(phase);
+            phaseDuration = remaining;
+            return;
+        }
         switch (phase)
         {
             case Phase.Drawing:
@@ -1223,8 +1332,18 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             guardHeld = false;
             pendingParryUntil = 0;
+            bufferedDodge = 0;
             SetPhase(Phase.Stowed);
             return;
+        }
+        if (bufferedDodge != 0)
+        {
+            if (CombatClock > bufferedDodgeExpires) bufferedDodge = 0;
+            else if (WeaponDrawn && CanInterruptForDodge() && CanStart())
+            {
+                StartDodge(bufferedDodge == 2, bufferedDodgeDirection);
+                return;
+            }
         }
         if (guardHeld && CanInterruptForDefense() && CanStart())
         {
@@ -1282,6 +1401,9 @@ public sealed class PlayerCombat : NetworkBehaviour
                 break;
             case Phase.Recovery: SetPhase(Phase.Ready); break;
             case Phase.ExitCombat: SetPhase(Phase.Relaxed); break;
+            default:
+                if (IsDodging) SetPhase(dodgeReturnRelaxed ? Phase.Relaxed : Phase.Ready);
+                break;
         }
     }
 
@@ -1303,6 +1425,22 @@ public sealed class PlayerCombat : NetworkBehaviour
     // Called once by the locally controlled movement controller. No root motion.
     public Vector3 ConsumeAttackDisplacement(float deltaTime)
     {
+        if (IsDodging)
+        {
+            if (motionPhase != (int)Current)
+            {
+                motionPhase = (int)Current;
+                motionProgress = 0f;
+                lungeDistance = 0f;
+            }
+            motionProgress += deltaTime * CombinedImpactRate;
+            float t = Mathf.Clamp01(motionProgress / Mathf.Max(0.01f, DodgeDuration(Current)));
+            float eased = IsDodgeRoll ? Mathf.SmoothStep(0f, 1f, t) : 1f - (1f - t) * (1f - t);
+            float distance = (IsDodgeRoll ? dodgeRollDistance : quickstepDistance) * eased;
+            float step = Mathf.Max(0f, distance - lungeDistance);
+            lungeDistance = distance;
+            return DodgeWorldDirection * step;
+        }
         if (motionPhase != (int)Current)
         {
             motionPhase = (int)Current;
@@ -1370,7 +1508,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         animator.ResetTrigger("StowWeapon");
         if (handlingLayer >= 0 && !Handling && !IsDefense(Current))
         {
-            if (MovementCommitted)
+            if (MovementCommitted && !IsDodging)
             {
                 // Never let the handling overlay override a committed attack.
                 handlingWeight = 0f;
@@ -1379,7 +1517,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             }
             else
             {
-                FadeHandling(0f, previous == Phase.ExitCombat ? 0.32f : lastHandlingPhase == Phase.Drawing ? 0.22f : 0.25f);
+                FadeHandling(0f, IsDodging ? 0.08f : previous == Phase.ExitCombat ? 0.32f : lastHandlingPhase == Phase.Drawing ? 0.22f : 0.25f);
             }
         }
         // Disengagement uses one continuous base-layer pose blend. Do not
@@ -1391,6 +1529,16 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (handlingLayer >= 0)
                 FadeHandling(0f, 0.12f);
             BlendLocomotion(RelaxedState, 0.38f);
+            return;
+        }
+        if (IsDodging)
+        {
+            expectedAttackState = 0;
+            lastHandlingPhase = Current;
+            int dodgeState = Animator.StringToHash("Base Layer.ShortswordCombat." + Current);
+            if (animator.HasState(0, dodgeState))
+                animator.CrossFadeInFixedTime(dodgeState, 0.08f, 0, 0f);
+            else Debug.LogError("[Combat] Missing dodge Animator state: " + Current, this);
             return;
         }
         if (IsDefense(Current) && handlingLayer >= 0)

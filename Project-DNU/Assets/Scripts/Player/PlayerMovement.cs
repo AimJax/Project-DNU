@@ -78,6 +78,17 @@ public class PlayerMovement : MonoBehaviour
         direction.Normalize();
         return Mathf.Lerp(0.9f, direction.y < 0f ? 0.85f : 1f, Mathf.Abs(direction.y));
     }
+    public Vector3 GetCameraRelativeDodgeDirection()
+    {
+        Vector2 input = moveAction != null ? Vector2.ClampMagnitude(moveAction.ReadValue<Vector2>(), 1f) : Vector2.zero;
+        if (input.sqrMagnitude < 0.01f) return -transform.forward;
+        Transform basis = cameraTransform != null ? cameraTransform :
+            playerInput != null && playerInput.camera != null ? playerInput.camera.transform : transform;
+        Vector3 forward = Vector3.ProjectOnPlane(basis.forward, Vector3.up).normalized;
+        Vector3 right = Vector3.ProjectOnPlane(basis.right, Vector3.up).normalized;
+        Vector3 direction = forward * input.y + right * input.x;
+        return direction.sqrMagnitude < 0.001f ? -transform.forward : direction.normalized;
+    }
     public Vector3 HorizontalVelocity { get; private set; }
     public bool CombatMovementActive { get; private set; }
 
