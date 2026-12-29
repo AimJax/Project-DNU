@@ -58,6 +58,9 @@ public class PlayerAnimation : NetworkBehaviour
     private static readonly int ShortLandingHash =
         Animator.StringToHash("ShortLanding");
 
+    private Vector2 combatVelocity;
+    private static readonly int CombatGaitHash = Animator.StringToHash("CombatGait");
+    private static readonly int CombatCadenceHash = Animator.StringToHash("CombatCadence");
     private static readonly int CombatMoveXHash = Animator.StringToHash("CombatMoveX");
     private static readonly int CombatMoveYHash = Animator.StringToHash("CombatMoveY");
     private static readonly int InCombatHash = Animator.StringToHash("InCombat");
@@ -278,34 +281,56 @@ public class PlayerAnimation : NetworkBehaviour
         bool locked = LockedCombatStance;
         if (localPlayer && IsSpawned && IsOwner && networkLockOn.Value != locked)
             networkLockOn.Value = locked;
-        Vector2 blend = Vector2.zero;
+        // Send achieved velocity in character space, including strafing while locked on.
+        Vector2 velocity = Vector2.zero;
         if (localPlayer)
         {
-            if (movement.CombatMovementActive && grounded &&
-                movement.HorizontalSpeed > idleThreshold)
+            if (movement.CombatMovementActive && grounded && movement.HorizontalSpeed > idleThreshold)
             {
                 Vector3 local = transform.InverseTransformDirection(movement.HorizontalVelocity);
-                Vector2 planar = new Vector2(local.x, local.z);
-                blend = Vector2.ClampMagnitude(planar /
-                    (movement.CombatMoveSpeed * PlayerMovement.CombatDirectionalScale(planar)), 1f);
+                velocity = new Vector2(local.x, local.z);
             }
             if (IsSpawned && IsOwner)
-            {
-                networkCombatMove.Value = blend;
-
-            }
+                networkCombatMove.Value = velocity;
         }
-        else
-        {
+        else if (grounded)
+            velocity = networkCombatMove.Value;
 
-            blend = grounded ? networkCombatMove.Value : Vector2.zero;
-        }
         animator.SetBool(InCombatHash, (combat != null && combat.InCombat) || locked);
-        // Local velocity is already direction-smoothed by movement. Remote
-        // snapshots need a little more interpolation between network updates.
-        float combatDamping = grounded ? (localPlayer ? 0.06f : 0.09f) : dampingTime;
-        animator.SetFloat(CombatMoveXHash, blend.x, combatDamping, Time.deltaTime);
-        animator.SetFloat(CombatMoveYHash, blend.y, combatDamping, Time.deltaTime);
+        float response = localPlayer ? 0.035f : 0.07f;
+        combatVelocity = Vector2.Lerp(combatVelocity, velocity, 1f - Mathf.Exp(-Time.deltaTime / response));
+        float speed = combatVelocity.magnitude;
+        if (speed < 0.01f)
+        {
+            animator.SetFloat(CombatGaitHash, 0f);
+            animator.SetFloat(CombatCadenceHash, 1f);
+            return;
+        }
+
+        Vector2 direction = combatVelocity / speed;
+        float walkSpeedLimit = movement.CombatMoveSpeed;
+        float walk = Mathf.Clamp01(speed / walkSpeedLimit);
+        float jog = Mathf.InverseLerp(walkSpeedLimit, movement.CombatJogSpeed, speed);
+
+        // Project the adjacent clips' planted travel onto the direction of motion.
+        // The walk tree has four spokes and the jog tree has eight.
+        float x = Mathf.Abs(direction.x);
+        float y = Mathf.Abs(direction.y);
+        float walkStride = (0.8f * x * x + 1.04f * y * y) / (x + y);
+        float diagonal = Mathf.Min(x, y) * Mathf.Sqrt(2f);
+        float cardinal = Mathf.Abs(x - y);
+        float straightStride = direction.y < 0f ? 3.06f : 3.6f;
+        // Shuffle and diagonal contacts cover 3 metres per full cycle.
+        float jogStride = (cardinal * Mathf.Max(x, y) * (x > y ? 3f : straightStride)
+                         + diagonal * (x + y) * 0.7071068f * 3f) / (cardinal + diagonal);
+        float stride = Mathf.Lerp(walkStride, jogStride, jog);
+        float duration = Mathf.Lerp(Mathf.Lerp(3f, 32f / 30f, walk), 24f / 30f, jog);
+        float frequency = speed / (walk * stride);
+        float cadence = Mathf.Lerp(1f, duration * frequency, Mathf.SmoothStep(0f, 1f, walk));
+        animator.SetFloat(CombatMoveXHash, direction.x);
+        animator.SetFloat(CombatMoveYHash, direction.y);
+        animator.SetFloat(CombatGaitHash, walk + jog);
+        animator.SetFloat(CombatCadenceHash, cadence);
     }
 
     private void UpdateLocomotionParameters(

@@ -87,12 +87,15 @@ public class PlayerMovement : MonoBehaviour
     public float HardLandingThreshold => hardLandingThreshold;
 
     public float CombatMoveSpeed => Mathf.Max(0.1f, combatMoveSpeed * 0.7f);
-    public static float CombatDirectionalScale(Vector2 direction)
+    public float CombatJogSpeed => Mathf.Max(CombatMoveSpeed + 0.01f, runSpeed);
+
+    private static Vector3 CombatDirection(Vector2 input, Vector3 planarForward)
     {
-        if (direction.sqrMagnitude < 0.0001f) return 1f;
-        direction.Normalize();
-        return Mathf.Lerp(0.9f, direction.y < 0f ? 0.85f : 1f, Mathf.Abs(direction.y));
+        // An orthonormal camera basis preserves the stick radius even with camera roll.
+        Vector2 stick = Vector2.ClampMagnitude(input, 1f);
+        return planarForward * stick.y + Vector3.Cross(Vector3.up, planarForward) * stick.x;
     }
+
     public Vector3 GetCameraRelativeDodgeDirection()
     {
         Vector2 input = moveAction != null ? Vector2.ClampMagnitude(moveAction.ReadValue<Vector2>(), 1f) : Vector2.zero;
@@ -784,10 +787,9 @@ public class PlayerMovement : MonoBehaviour
         forward.Normalize();
         right.Normalize();
 
-        Vector3 direction =
-            forward * input.y + right * input.x;
-
-        direction = Vector3.ClampMagnitude(direction, 1f);
+        Vector3 direction = CombatMovementActive
+            ? CombatDirection(input, forward)
+            : Vector3.ClampMagnitude(forward * input.y + right * input.x, 1f);
 
         if (movementLocked)
             direction = Vector3.zero;
@@ -800,9 +802,12 @@ public class PlayerMovement : MonoBehaviour
         if (!fullyStanding)
             speed = crouchSpeed;
 
+        bool useWalkSpeed = walking || (CombatMovementActive && combat != null && combat.GuardMovementActive);
         if (CombatMovementActive)
-            speed = CombatMoveSpeed * CombatDirectionalScale(input) *
-                (combat != null ? combat.GuardMovementMultiplier : 1f);
+        {
+            speed = useWalkSpeed ? CombatMoveSpeed : CombatJogSpeed;
+            speed *= combat != null ? combat.GuardMovementMultiplier : 1f;
+        }
 
         Vector3 lockFacing = combat != null && (combat.WeaponDrawn || combat.AttackTurnSpeed > 0f) ? LockFacingDirection() : Vector3.zero;
         Vector3 facing = lockFacing.sqrMagnitude > 0.001f ? lockFacing :
@@ -927,7 +932,7 @@ public class PlayerMovement : MonoBehaviour
                 if (!Mathf.Approximately(target, locomotionTarget))
                 {
                 float duration = target < locomotionSpeed ? stoppingTime :
-                    sprinting ? sprintAccelerationTime : walking || CombatMovementActive ? walkAccelerationTime : jogAccelerationTime;
+                    sprinting ? sprintAccelerationTime : useWalkSpeed ? walkAccelerationTime : jogAccelerationTime;
                 // Use the full gait speed as the acceleration scale, so analog input
                 // changes do not continually restart a fixed-duration interpolation.
                 float scale = Mathf.Max(speed, locomotionSpeed, locomotionTarget);
