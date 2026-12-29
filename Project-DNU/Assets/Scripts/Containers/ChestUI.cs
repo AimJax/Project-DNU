@@ -15,10 +15,6 @@ public class ChestUI : MonoBehaviour
     private readonly List<PlayerInput>
         closeQueue = new();
 
-    private bool cursorCaptured;
-    private bool previousCursorVisible;
-    private CursorLockMode previousCursorLock;
-
     [RuntimeInitializeOnLoadMethod(
         RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
@@ -46,66 +42,48 @@ public class ChestUI : MonoBehaviour
             chest == null)
             return;
 
+        if (!PlayerInteraction.CanControlPlayer(player))
+            return;
+
+        if (!chest.CanInteract(player.transform))
+            return;
+
         if (instance.openedChests.TryGetValue(
             player, out var current) &&
-            current == chest)
+            current == chest &&
+            InventoryMenuFocus.IsOpen(
+                player,
+                InventoryMenuFocus.Menu.Chest))
         {
-            instance.openedChests.Remove(player);
-            instance.UpdateCursor();
+            instance.CloseChest(player);
             return;
         }
+
+        if (!InventoryMenuFocus.Open(
+            player,
+            InventoryMenuFocus.Menu.Chest))
+            return;
 
         instance.openedChests[player] = chest;
-        instance.UpdateCursor();
     }
 
-    private void UpdateCursor()
+    private void CloseChest(PlayerInput player)
     {
-        bool needsCursor = false;
+        openedChests.Remove(player);
 
-        foreach (var entry in openedChests)
-        {
-            if (entry.Key != null &&
-                entry.Key.currentControlScheme ==
-                "KeyboardMouse")
-            {
-                needsCursor = true;
-                break;
-            }
-        }
-
-        if (needsCursor)
-        {
-            if (!cursorCaptured)
-            {
-                previousCursorLock = Cursor.lockState;
-                previousCursorVisible = Cursor.visible;
-                cursorCaptured = true;
-            }
-
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
-        }
-        else
-        {
-            RestoreCursor();
-        }
-    }
-
-    private void RestoreCursor()
-    {
-        if (!cursorCaptured)
-            return;
-
-        Cursor.lockState = previousCursorLock;
-        Cursor.visible = previousCursorVisible;
-
-        cursorCaptured = false;
+        InventoryMenuFocus.Close(
+            player,
+            InventoryMenuFocus.Menu.Chest
+        );
     }
 
     private void OnDisable()
     {
-        RestoreCursor();
+        openedChests.Clear();
+
+        InventoryMenuFocus.CloseAll(
+            InventoryMenuFocus.Menu.Chest
+        );
     }
 
     private void Update()
@@ -120,6 +98,9 @@ public class ChestUI : MonoBehaviour
             if (player == null ||
                 chest == null ||
                 !PlayerInteraction.CanControlPlayer(player) ||
+                !InventoryMenuFocus.IsOpen(
+                    player,
+                    InventoryMenuFocus.Menu.Chest) ||
                 !chest.CanInteract(player.transform))
             {
                 closeQueue.Add(player);
@@ -146,10 +127,10 @@ public class ChestUI : MonoBehaviour
 
         foreach (PlayerInput player in closeQueue)
         {
-            openedChests.Remove(player);
+            CloseChest(player);
         }
 
-        UpdateCursor();
+        InventoryMenuFocus.RefreshCursor();
     }
 
     private void OnGUI()
@@ -162,15 +143,18 @@ public class ChestUI : MonoBehaviour
                 entry.Value == null)
                 continue;
 
+            if (!InventoryMenuFocus.IsOpen(
+                entry.Key,
+                InventoryMenuFocus.Menu.Chest))
+                continue;
+
             DrawChest(entry.Key, entry.Value);
         }
 
         foreach (PlayerInput player in closeQueue)
         {
-            openedChests.Remove(player);
+            CloseChest(player);
         }
-
-        UpdateCursor();
     }
 
     private void DrawChest(
