@@ -270,7 +270,7 @@ public class PlayerAnimation : NetworkBehaviour
 
     private void UpdateCombatMovement(bool localPlayer, bool grounded)
     {
-        bool locked = localPlayer ? movement.IsLockedOn : networkLockOn.Value;
+        bool locked = localPlayer ? movement.IsLockedOn && combat != null && combat.WeaponDrawn : networkLockOn.Value;
         if (localPlayer && IsSpawned && IsOwner && networkLockOn.Value != locked)
             networkLockOn.Value = locked;
         Vector2 blend = Vector2.zero;
