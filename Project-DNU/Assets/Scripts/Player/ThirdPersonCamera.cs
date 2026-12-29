@@ -48,7 +48,8 @@ public class ThirdPersonCamera : MonoBehaviour
     private float yaw;
     private float pitch = 15f;
     [SerializeField, Min(0f)] private float lockShoulderOffset = 0.85f;
-    [SerializeField, Range(0f, 60f)] private float lockMinimumPitch = 16f;
+    [SerializeField, Range(0f, 60f)] private float lockMinimumPitch = 10f;
+    [SerializeField, Range(0f, 20f)] private float lockViewDownTilt = 5f;
     [SerializeField, Min(0.01f)] private float lockReleaseSmoothTime = 0.30f;
     private Quaternion lockAimCorrection = Quaternion.identity;
     private float lockFramingWeight;
@@ -367,6 +368,8 @@ public class ThirdPersonCamera : MonoBehaviour
         // Retain the last local aim correction during release and fade it with
         // the shoulder offset, rather than dropping it on the unlock frame.
         rotation *= Quaternion.Slerp(Quaternion.identity, lockAimCorrection, lockFramingWeight);
+        // Optical pitch only: do not alter the orbit or collision-tested position.
+        rotation *= Quaternion.Euler(lockViewDownTilt * lockFramingWeight, 0f, 0f);
         float impulse = combat != null ? combat.CameraImpact : 0f;
         transform.rotation = rotation * Quaternion.Euler(
             -1.4f * impulse, 0.65f * impulse * Mathf.Sin(Time.unscaledTime * 70f), 0f);
