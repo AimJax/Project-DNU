@@ -125,6 +125,79 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         if (animator != null) animator.speed = 1f;
         if (strikeTrail != null) { strikeTrail.emitting = false; strikeTrail.Clear(); }
+        CancelTurn();
+    }
+
+    // Owner drives yaw, matching the existing owner-controlled movement path.
+    private readonly NetworkVariable<int> networkTurn = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+    private int localTurn, presentedTurn;
+    private float turnElapsed, turnStartYaw;
+    private bool CanTurn => (Current == Phase.Ready || Current == Phase.Relaxed) && (health == null || !health.IsDead);
+    private int TurnCode => IsSpawned && !IsOwner ? networkTurn.Value : localTurn;
+    private void SetTurn(int code)
+    {
+        localTurn = code;
+        if (IsSpawned && IsOwner) networkTurn.Value = code;
+    }
+    public void CancelTurn()
+    {
+        if (localTurn != 0) SetTurn(0);
+    }
+    private static int TurnAngle(int code) => Mathf.Abs(code) % 1000;
+    private static float TurnDuration(int angle) => (angle == 45 ? 13f : angle == 90 ? 17f : 29f) / 30f;
+    private static int TurnHash(int code)
+    {
+        bool relaxed = Mathf.Abs(code) >= 1000;
+        return Animator.StringToHash("Base Layer." + (relaxed ? "ShortswordHandling.Relaxed" : "ShortswordCombat.Combat") +
+            "Turn" + (code < 0 ? "Left" : "Right") + TurnAngle(code));
+    }
+    private void PresentTurn()
+    {
+        int code = CanTurn ? TurnCode : 0;
+        if (code == presentedTurn || animator == null) return;
+        presentedTurn = code;
+        if (code != 0)
+            animator.CrossFadeInFixedTime(TurnHash(code), 0.08f, 0, 0f);
+        else if (CanTurn)
+            animator.CrossFadeInFixedTime(Current == Phase.Ready ? ReadyState : RelaxedState, 0.12f, 0, 0f);
+    }
+    // Returns true while stationary facing is handled by authored turns.
+    public bool UpdateStationaryTurn(Vector3 forward, bool eligible, float dt)
+    {
+        if (!eligible || !CanTurn || animator == null || forward.sqrMagnitude < 0.01f)
+        {
+            CancelTurn();
+            PresentTurn();
+            return false;
+        }
+        if (localTurn == 0)
+        {
+            float delta = Mathf.DeltaAngle(transform.eulerAngles.y, Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg);
+            float abs = Mathf.Abs(delta);
+            bool relaxed = Current == Phase.Relaxed;
+            if (abs < (relaxed ? 65f : 32f)) return true;
+            int angle = abs >= 150f ? 180 : abs >= 70f || relaxed ? 90 : 45;
+            int code = (angle + (relaxed ? 1000 : 0)) * (delta < 0f ? -1 : 1);
+            if (!animator.HasState(0, TurnHash(code))) return false;
+            turnStartYaw = transform.eulerAngles.y;
+            turnElapsed = 0f;
+            SetTurn(code);
+            PresentTurn();
+            return true;
+        }
+        int degrees = TurnAngle(localTurn);
+        turnElapsed += dt * CombinedImpactRate;
+        float frame = turnElapsed * 30f;
+        float amount = degrees == 180
+            ? 90f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, 14f, frame)) + 90f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(14f, 28f, frame))
+            : degrees * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, degrees == 45 ? 12f : 16f, frame));
+        transform.rotation = Quaternion.Euler(0f, turnStartYaw + Mathf.Sign(localTurn) * amount, 0f);
+        if (turnElapsed >= TurnDuration(degrees))
+        {
+            SetTurn(0);
+            PresentTurn();
+        }
+        return true;
     }
 
     private bool hitstopIssued;
@@ -273,6 +346,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         offlinePhase = Phase.Stowed;
+        localTurn = presentedTurn = 0;
         presented = -1;
         inputReady = false;
         charging = false;
@@ -309,7 +383,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (toggle || (chord && !previousDiagnosticChord)) diagnosticsVisible = !diagnosticsVisible;
             previousDiagnosticChord = chord;
         }
+        if (!CanTurn && localTurn != 0) CancelTurn();
         PresentPhase();
+        PresentTurn();
         attackPlaybackRate = CombinedImpactRate * StrikeRate(attackPresentationElapsed * 30f);
         if (animator != null) animator.speed = attackPlaybackRate;
         attackPresentationElapsed += Time.deltaTime * attackPlaybackRate;
@@ -1077,7 +1153,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Light2: state = "Base Layer.ShortswordCombat.LightAttack02"; blend = 0.02f; break;
             case Phase.Light3: state = "Base Layer.ShortswordCombat.LightAttack03"; blend = 0.02f; break;
             case Phase.Recovery2: state = "Base Layer.ShortswordCombat.Recovery02"; blend = 0.0333f; break;
-            case Phase.HeavyRepeat:
+            case Phase.HeavyRepeat: state = "Base Layer.ShortswordCombat.HeavyAttackRepeat"; blend = 0.18f; break;
             case Phase.Heavy: state = "Base Layer.ShortswordCombat.HeavyAttack01"; blend = 0.02f; break;
             case Phase.Recovery: state = "Base Layer.ShortswordCombat.Recovery01"; blend = 0.0333f; break;
             default: state = "Base Layer.ShortswordCombat.ExitCombat"; break;
@@ -1101,8 +1177,6 @@ public sealed class PlayerCombat : NetworkBehaviour
         expectedAttackState = light || heavy ? target : 0;
         if (IsLocomotionState(target))
             BlendLocomotion(target, blend);
-        else if (heavy && (previous == Phase.Heavy || previous == Phase.HeavyRepeat))
-            animator.Play(target, 0, 0f);
         else
             animator.CrossFadeInFixedTime(target, blend, 0, 0f);
     }

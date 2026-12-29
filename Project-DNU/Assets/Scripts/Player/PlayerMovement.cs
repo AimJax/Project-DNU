@@ -196,6 +196,7 @@ public class PlayerMovement : MonoBehaviour
 
     private void OnDisable()
     {
+        if (combat != null) combat.CancelTurn();
         attackLookTracking = false;
         attackLookVelocity = 0f;
         ResetLocomotionResponse();
@@ -523,6 +524,7 @@ public class PlayerMovement : MonoBehaviour
             moveAction == null ||
             !controller.enabled)
         {
+            if (combat != null) combat.CancelTurn();
             attackLookTracking = false;
             attackLookVelocity = 0f;
             ResetLocomotionResponse();
@@ -655,6 +657,9 @@ public class PlayerMovement : MonoBehaviour
 
         float attackTurn = combat != null && movementLocked && !recovering &&
             !IsPostureTransitioning && fullyStanding && wasGrounded ? combat.AttackTurnSpeed : 0f;
+        bool authoredTurn = combat != null && combat.UpdateStationaryTurn(forward,
+            !movementLocked && fullyStanding && wasGrounded && input.sqrMagnitude <= 0.01f &&
+            locomotionSpeed <= 0.08f && HorizontalSpeed <= 0.08f, deltaTime);
         if (attackTurn > 0f && forward.sqrMagnitude > 0.01f)
         {
             if (!attackLookTracking)
@@ -669,7 +674,7 @@ public class PlayerMovement : MonoBehaviour
             transform.rotation = Quaternion.RotateTowards(transform.rotation,
                 Quaternion.Euler(0f, attackLookYaw, 0f), attackTurn * attackTurnMultiplier * deltaTime);
         }
-        else if (!movementLocked && facing.sqrMagnitude > 0.01f)
+        else if (!authoredTurn && !movementLocked && facing.sqrMagnitude > 0.01f)
         {
             Quaternion targetRotation =
                 Quaternion.LookRotation(facing);
