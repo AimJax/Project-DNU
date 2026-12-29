@@ -326,7 +326,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     // Owner drives yaw, matching the existing owner-controlled movement path.
     private readonly NetworkVariable<int> networkTurn = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
     private int localTurn, presentedTurn;
-    private float turnElapsed, turnStartYaw;
+    private float turnElapsed, turnStartYaw, turnYawDelta;
+    private bool turnLockedFacing;
     private bool CanTurn => (Current == Phase.Ready || Current == Phase.Relaxed) && (health == null || !health.IsDead);
     private int TurnCode => IsSpawned && !IsOwner ? networkTurn.Value : localTurn;
     private void SetTurn(int code)
@@ -357,7 +358,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             animator.CrossFadeInFixedTime(Current == Phase.Ready ? ReadyState : RelaxedState, 0.12f, 0, 0f);
     }
     // Returns true while stationary facing is handled by authored turns.
-    public bool UpdateStationaryTurn(Vector3 forward, bool eligible, float dt)
+    public bool UpdateStationaryTurn(Vector3 forward, bool eligible, float dt, bool lockedFacing = false)
     {
         if (!eligible || !CanTurn || animator == null || forward.sqrMagnitude < 0.01f)
         {
@@ -365,16 +366,32 @@ public sealed class PlayerCombat : NetworkBehaviour
             PresentTurn();
             return false;
         }
+        // Changing between camera facing and target facing invalidates the
+        // original yaw objective. Finish cancellation before selecting a new turn.
+        if (localTurn != 0 && turnLockedFacing != lockedFacing)
+        {
+            CancelTurn();
+            PresentTurn();
+            return true;
+        }
         if (localTurn == 0)
         {
             float delta = Mathf.DeltaAngle(transform.eulerAngles.y, Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg);
             float abs = Mathf.Abs(delta);
-            bool relaxed = Current == Phase.Relaxed;
-            if (abs < (relaxed ? 65f : 32f)) return true;
-            int angle = abs >= 150f ? 180 : abs >= 70f || relaxed ? 90 : 45;
+            // Lock-on uses the combat turn set, including its small 45-degree
+            // steps, even if the underlying weapon phase is currently Relaxed.
+            bool relaxed = Current == Phase.Relaxed && !lockedFacing;
+            float deadZone = lockedFacing ? 15f : relaxed ? 65f : 32f;
+            if (abs < deadZone) return true;
+            int angle = lockedFacing ? (abs >= 135f ? 180 : abs >= 67.5f ? 90 : 45) :
+                (abs >= 150f ? 180 : abs >= 70f || relaxed ? 90 : 45);
             int code = (angle + (relaxed ? 1000 : 0)) * (delta < 0f ? -1 : 1);
             if (!animator.HasState(0, TurnHash(code))) return false;
             turnStartYaw = transform.eulerAngles.y;
+            // Use the same authored turn curve, scaled to the actual target
+            // angle. This avoids overshooting and then sliding or counter-turning.
+            turnYawDelta = lockedFacing ? delta : Mathf.Sign(code) * angle;
+            turnLockedFacing = lockedFacing;
             turnElapsed = 0f;
             SetTurn(code);
             PresentTurn();
@@ -386,7 +403,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         float amount = degrees == 180
             ? 90f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, 14f, frame)) + 90f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(14f, 28f, frame))
             : degrees * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, degrees == 45 ? 12f : 16f, frame));
-        transform.rotation = Quaternion.Euler(0f, turnStartYaw + Mathf.Sign(localTurn) * amount, 0f);
+        transform.rotation = Quaternion.Euler(0f, turnStartYaw + turnYawDelta * (amount / degrees), 0f);
         if (turnElapsed >= TurnDuration(degrees))
         {
             SetTurn(0);

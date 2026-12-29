@@ -697,13 +697,18 @@ public class PlayerMovement : MonoBehaviour
         Vector3 lockFacing = combat != null && (combat.WeaponDrawn || combat.AttackTurnSpeed > 0f) ? LockFacingDirection() : Vector3.zero;
         Vector3 facing = lockFacing.sqrMagnitude > 0.001f ? lockFacing :
             (CombatMovementActive ? forward : direction);
-        Vector3 turnForward = lockFacing.sqrMagnitude > 0.001f ? lockFacing : forward;
+        bool lockedFacing = lockFacing.sqrMagnitude > 0.001f;
+        Vector3 turnForward = lockedFacing ? lockFacing : forward;
 
         float attackTurn = combat != null && movementLocked && !recovering &&
             !IsPostureTransitioning && fullyStanding && wasGrounded ? combat.AttackTurnSpeed : 0f;
+        bool stationaryIntent = !movementLocked && fullyStanding && wasGrounded &&
+            input.sqrMagnitude <= 0.01f && locomotionSpeed <= 0.08f;
         bool authoredTurn = combat != null && combat.UpdateStationaryTurn(turnForward,
-            lockFacing.sqrMagnitude <= 0.001f && !movementLocked && fullyStanding && wasGrounded && input.sqrMagnitude <= 0.01f &&
-            locomotionSpeed <= 0.08f && HorizontalSpeed <= 0.08f, deltaTime);
+            stationaryIntent && HorizontalSpeed <= 0.08f, deltaTime, lockedFacing);
+        // After a dodge, the previous frame's displacement may still report
+        // motion. Do not slide the idle character around while waiting to turn.
+        bool waitingForLockTurn = lockedFacing && stationaryIntent && HorizontalSpeed > 0.08f;
         if (attackTurn > 0f && turnForward.sqrMagnitude > 0.01f)
         {
             if (!attackLookTracking)
@@ -718,7 +723,7 @@ public class PlayerMovement : MonoBehaviour
             transform.rotation = Quaternion.RotateTowards(transform.rotation,
                 Quaternion.Euler(0f, attackLookYaw, 0f), attackTurn * attackTurnMultiplier * deltaTime);
         }
-        else if (!authoredTurn && !movementLocked && facing.sqrMagnitude > 0.01f)
+        else if (!authoredTurn && !waitingForLockTurn && !movementLocked && facing.sqrMagnitude > 0.01f)
         {
             Quaternion targetRotation =
                 Quaternion.LookRotation(facing);
