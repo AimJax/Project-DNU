@@ -20,7 +20,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private Phase offlinePhase;
     private Phase Current => IsSpawned ? (Phase)networkPhase.Value : offlinePhase;
-    [SerializeField, Min(1f)] private float combatInactivityTimeout = 15f;
+    [SerializeField, Min(1f)] private float combatInactivityTimeout = 5f;
     [Header("Weapon Hit Detection")]
     [SerializeField, Min(0.001f)] private float bladeRadius = 0.025f;
     [SerializeField] private bool overrideBladeSegment;
