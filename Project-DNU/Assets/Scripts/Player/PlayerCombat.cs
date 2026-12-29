@@ -48,6 +48,30 @@ public sealed class PlayerCombat : NetworkBehaviour
     private readonly NetworkVariable<bool> networkSprintIntent = new NetworkVariable<bool>(
         false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
     private float offlineStamina;
+    private readonly NetworkVariable<bool> networkInfiniteStamina = new NetworkVariable<bool>(
+        false, NetworkVariableReadPermission.Owner, NetworkVariableWritePermission.Server);
+    private bool offlineInfiniteStamina;
+    private bool InfiniteStamina => (Application.isEditor || Debug.isDebugBuild) &&
+        (IsSpawned ? networkInfiniteStamina.Value : offlineInfiniteStamina);
+
+    private void ToggleInfiniteStamina()
+    {
+        if (!(Application.isEditor || Debug.isDebugBuild)) return;
+        if (Offline || (IsSpawned && IsServer && IsOwner)) ApplyInfiniteStaminaToggle();
+        else if (IsSpawned && IsOwner) ToggleInfiniteStaminaRpc();
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void ToggleInfiniteStaminaRpc() => ApplyInfiniteStaminaToggle();
+
+    private void ApplyInfiniteStaminaToggle()
+    {
+        if (!(Application.isEditor || Debug.isDebugBuild) || !(Offline || (IsSpawned && IsServer))) return;
+        bool enabled = !InfiniteStamina;
+        if (IsSpawned) networkInfiniteStamina.Value = enabled;
+        else offlineInfiniteStamina = enabled;
+        if (enabled) SetStamina(MaxStamina);
+    }
     private bool offlineSprintExhausted, localSprintIntent;
     private double staminaRegenAt;
     public float MaxStamina => Mathf.Max(1f, maxStamina);
@@ -79,8 +103,9 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private bool TrySpendStamina(float amount)
     {
-        if (!(Offline || (IsSpawned && IsServer)) || CurrentStamina < amount)
-            return false;
+        if (!(Offline || (IsSpawned && IsServer))) return false;
+        if (InfiniteStamina) return true;
+        if (CurrentStamina < amount) return false;
         if (amount <= 0f) return true;
         SetStamina(CurrentStamina - amount);
         staminaRegenAt = CombatClock + staminaRegenDelay;
@@ -96,6 +121,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void UpdateStamina()
     {
+        if (InfiniteStamina) { SetStamina(MaxStamina); return; }
         if (health != null && health.IsDead) return;
         bool sprintIntent = IsSpawned && !IsOwner ? networkSprintIntent.Value : localSprintIntent;
         bool sprinting = sprintIntent && !InCombat && !LockedCombatStance &&
@@ -617,9 +643,10 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (CombatHealth.IsLightReaction(reaction) &&
             (Current == Phase.Heavy || Current == Phase.HeavyRepeat) && PhaseFrame >= 12f && PhaseFrame < 41f) return;
         // Nonlethal full-body reactions are authored for grounded standing characters.
-        if (IsSpawned && !IsOwner ? presentation == null || !presentation.CanStartRemoteCombat :
+        if (!(knockdown && health.IsPostureBroken) &&
+            (IsSpawned && !IsOwner ? presentation == null || !presentation.CanStartRemoteCombat :
             movement == null || !movement.IsPhysicallyGrounded ||
-            movement.CurrentPosture != PlayerMovement.PostureState.Standing) return;
+            movement.CurrentPosture != PlayerMovement.PostureState.Standing)) return;
         pendingDamageReaction = reaction;
     }
 
@@ -772,6 +799,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (IsServer)
         {
             networkDodgeDirection.Value = Vector3.zero;
+            networkInfiniteStamina.Value = false;
             networkSprintExhausted.Value = false;
             SetStamina(MaxStamina);
             staminaRegenAt = 0;
@@ -791,6 +819,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         offlineReactionWeaponInHand = false;
         offlinePhase = Phase.Stowed;
         offlineStamina = MaxStamina;
+        offlineInfiniteStamina = false;
         offlineSprintExhausted = localSprintIntent = false;
         staminaRegenAt = 0;
         localTurn = presentedTurn = 0;
@@ -833,22 +862,25 @@ public sealed class PlayerCombat : NetworkBehaviour
 
         if ((Application.isEditor || Debug.isDebugBuild) && (Offline || (IsSpawned && IsOwner)) && input != null)
         {
-            bool chord = false, toggle = false, cycleHealth = false;
+            bool chord = false, toggle = false, cycleHealth = false, toggleStamina = false;
             foreach (var device in input.devices)
             {
                 if (device is Keyboard keyboard)
                 {
                     if (keyboard.f8Key.wasPressedThisFrame) toggle = true;
                     if (keyboard.f9Key.wasPressedThisFrame) cycleHealth = true;
+                    if (keyboard.f10Key.wasPressedThisFrame) toggleStamina = true;
                 }
                 if (device is Gamepad pad && pad.leftStickButton.isPressed && pad.rightStickButton.isPressed)
                 {
                     chord = true;
                     if (pad.dpad.down.wasPressedThisFrame) cycleHealth = true;
+                    if (pad.dpad.left.wasPressedThisFrame) toggleStamina = true;
                 }
             }
-            if (toggle || (chord && !previousDiagnosticChord && !cycleHealth)) diagnosticsVisible = !diagnosticsVisible;
+            if (toggle || (chord && !previousDiagnosticChord && !cycleHealth && !toggleStamina)) diagnosticsVisible = !diagnosticsVisible;
             if (cycleHealth && health != null) health.CycleDebugHealthMode();
+            if (toggleStamina) ToggleInfiniteStamina();
             previousDiagnosticChord = chord;
         }
         if (!CanTurn && localTurn != 0) CancelTurn();
@@ -1225,7 +1257,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         bool remote = IsSpawned && !IsServer;
         bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
-        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 320 : 280), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 350 : 310), GUI.skin.box);
         GUILayout.Label("DNU — ANIMATION STRIKE DIAGNOSTICS");
         GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {(remote ? remoteBladeReady : bladeReady)} | Mask: {hurtboxMask}");
         if (remote)
@@ -1245,6 +1277,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             GUILayout.Label($"HP: {health.CurrentHealth:F1}/{health.MaxHealth:F0} | Test: {health.DebugHealthMode}");
             GUILayout.Label("F9 / L3+R3+D-pad Down: cycle health mode");
         }
+        GUILayout.Label($"F10 / L3+R3+D-pad Left: Infinite stamina {(InfiniteStamina ? "ON" : "OFF")}");
         GUILayout.EndArea();
         // Draw the unmodified server sample first, then the live local pose on top.
         // These are diagnostic overlays only; EvaluateBlade remains server-authoritative.
@@ -1753,8 +1786,8 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.BlockExit: remaining = 0.233f; break;
             case Phase.BlockReaction: remaining = 0.433f; break;
             case Phase.ParryReaction: remaining = 0.4f; break;
-            case Phase.GuardBreak: remaining = 34f / 30f; break;
-            case Phase.GuardBreakUnarmed: remaining = 31f / 30f; break;
+            case Phase.GuardBreak:
+            case Phase.GuardBreakUnarmed: remaining = 2.5f; break;
             default: remaining = 0f; break;
         }
         phaseDuration = remaining;
