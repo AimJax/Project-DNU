@@ -69,6 +69,10 @@ public class PlayerMovement : MonoBehaviour
 
     [Header("Combat Movement")]
     [SerializeField, Min(0.1f)] private float combatMoveSpeed = 2f;
+
+    [Header("Player Body Collision")]
+    [SerializeField, Min(0f)] private float playerBodyPadding = 0.035f;
+    [SerializeField, Min(0.1f)] private float playerSeparationSpeed = 3f;
     private PlayerCombat combat;
     [SerializeField, Min(0.01f)] private float attackLookSmoothTime = 0.10f;
     [SerializeField, Range(0.1f, 1f)] private float attackTurnMultiplier = 0.65f;
@@ -269,6 +273,99 @@ public class PlayerMovement : MonoBehaviour
             controller.center = standingCenter;
             controller.stepOffset = standingStepOffset;
         }
+    }
+
+    // NetworkTransform is owner-authoritative, so remote capsules can move
+    // independently of physics simulation. Sweep each locally controlled
+    // capsule against the current positions of every other player body.
+    // This covers normal movement, attack lunges, quicksteps and dodge rolls.
+    private Vector3 ResolvePlayerBodyMotion(Vector3 desired, float dt)
+    {
+        if (controller == null || !controller.enabled) return desired;
+
+        Vector3 horizontal = new Vector3(desired.x, 0f, desired.z);
+        Vector3 center = transform.TransformPoint(controller.center);
+        Vector3 scale = transform.lossyScale;
+        float radius = controller.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z));
+        float halfHeight = controller.height * Mathf.Abs(scale.y) * 0.5f;
+        Vector3 correction = Vector3.zero;
+
+        // Gently separate existing overlaps caused by spawning or delayed
+        // network interpolation. CharacterController.Move still handles walls.
+        foreach (PlayerOwnership other in PlayerOwnership.ActivePlayers)
+        {
+            if (other == null || other.gameObject == gameObject) continue;
+            CharacterController body = other.BodyController;
+            if (body == null || !body.enabled || !body.gameObject.activeInHierarchy) continue;
+            Vector3 otherScale = body.transform.lossyScale;
+            float otherHalf = body.height * Mathf.Abs(otherScale.y) * 0.5f;
+            Vector3 otherCenter = body.transform.TransformPoint(body.center);
+            if (Mathf.Abs(center.y - otherCenter.y) >= halfHeight + otherHalf - 0.08f) continue;
+            float clearance = radius + body.radius *
+                Mathf.Max(Mathf.Abs(otherScale.x), Mathf.Abs(otherScale.z)) + playerBodyPadding;
+            Vector3 offset = center + correction - otherCenter;
+            offset.y = 0f;
+            float distance = offset.magnitude;
+            if (distance >= clearance) continue;
+            Vector3 outward = distance > 0.0001f ? offset / distance : transform.right;
+            correction += outward * Mathf.Min(clearance - distance,
+                Mathf.Max(0.04f, playerSeparationSpeed * dt));
+        }
+
+        Vector3 traveled = Vector3.zero;
+        Vector3 remaining = horizontal;
+        for (int pass = 0; pass < 3 && remaining.sqrMagnitude > 0.0000001f; pass++)
+        {
+            float nearest = 1f;
+            Vector3 normal = Vector3.zero;
+            bool collided = false;
+            foreach (PlayerOwnership other in PlayerOwnership.ActivePlayers)
+            {
+                if (other == null || other.gameObject == gameObject) continue;
+                CharacterController body = other.BodyController;
+                if (body == null || !body.enabled || !body.gameObject.activeInHierarchy) continue;
+                Vector3 otherScale = body.transform.lossyScale;
+                Vector3 otherCenter = body.transform.TransformPoint(body.center);
+                float otherHalf = body.height * Mathf.Abs(otherScale.y) * 0.5f;
+                if (Mathf.Abs(center.y + desired.y - otherCenter.y) >=
+                    halfHeight + otherHalf - 0.08f) continue;
+
+                float clearance = radius + body.radius *
+                    Mathf.Max(Mathf.Abs(otherScale.x), Mathf.Abs(otherScale.z)) + playerBodyPadding;
+                Vector3 offset = center + correction + traveled - otherCenter;
+                offset.y = 0f;
+                float approach = Vector3.Dot(offset, remaining);
+                if (approach >= -0.000001f) continue;
+                float a = Vector3.Dot(remaining, remaining);
+                float c = Vector3.Dot(offset, offset) - clearance * clearance;
+                float t = 0f;
+                if (c > 0f)
+                {
+                    float discriminant = approach * approach - a * c;
+                    if (discriminant < 0f) continue;
+                    t = (-approach - Mathf.Sqrt(discriminant)) / a;
+                    if (t < 0f || t > nearest) continue;
+                }
+                Vector3 atContact = offset + remaining * t;
+                if (atContact.sqrMagnitude < 0.000001f) atContact = -remaining;
+                if (t < nearest)
+                {
+                    nearest = t;
+                    normal = atContact.normalized;
+                    collided = true;
+                }
+            }
+
+            if (!collided) { traveled += remaining; break; }
+            float stopAt = Mathf.Max(0f, nearest - 0.002f);
+            traveled += remaining * stopAt;
+            remaining *= 1f - stopAt;
+            float inward = Vector3.Dot(remaining, normal);
+            if (inward < 0f) remaining -= normal * inward;
+        }
+
+        Vector3 planar = correction + traveled;
+        return new Vector3(planar.x, desired.y, planar.z);
     }
 
     private bool IsIgnoredCollider(Collider hit)
@@ -888,8 +985,11 @@ public class PlayerMovement : MonoBehaviour
         // NetworkTransform moves remote capsules outside the physics step.
         // Refresh their poses before sweeping local locomotion and combat motion.
         Physics.SyncTransforms();
+        // Preserve vertical gravity and grounding; resolve only the planar
+        // body trajectory. Hurtbox triggers are not used as physical barriers.
+        Vector3 desiredMove = velocity * deltaTime + attackStep;
         CollisionFlags collisions =
-            controller.Move(velocity * deltaTime + attackStep);
+            controller.Move(ResolvePlayerBodyMotion(desiredMove, deltaTime));
 
         if ((collisions & CollisionFlags.Above) != 0 &&
             verticalVelocity > 0f)

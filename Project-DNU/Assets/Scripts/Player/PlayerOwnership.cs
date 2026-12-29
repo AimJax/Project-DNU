@@ -1,4 +1,5 @@
 
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Unity.Netcode;
@@ -6,6 +7,15 @@ using Unity.Netcode;
 [RequireComponent(typeof(NetworkObject))]
 public class PlayerOwnership : NetworkBehaviour
 {
+    // Includes remote replicas: only owners simulate movement, but all
+    // enabled character bodies must block their counterparts.
+    private static readonly HashSet<PlayerOwnership> activePlayers = new HashSet<PlayerOwnership>();
+    public static IReadOnlyCollection<PlayerOwnership> ActivePlayers => activePlayers;
+    public CharacterController BodyController => characterController;
+
+    private void OnEnable() => activePlayers.Add(this);
+    private void OnDisable() => activePlayers.Remove(this);
+
     private PlayerInput playerInput;
     private PlayerMovement playerMovement;
     private CharacterController characterController;

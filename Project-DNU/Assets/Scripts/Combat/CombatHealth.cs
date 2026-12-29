@@ -123,7 +123,10 @@ public sealed class CombatHealth : NetworkBehaviour
         bool fromBack = local.z < 0f;
         CombatReaction reaction;
         if (IsDead) reaction = fromBack ? CombatReaction.DeathFront : CombatReaction.DeathBack;
-        else if (baseDamage >= 40f && (wasBroken || IsPostureBroken)) reaction = fromBack ? CombatReaction.KnockdownFront : CombatReaction.KnockdownBack;
+        else if ((wasBroken && !blocked) || (baseDamage >= 40f && IsPostureBroken))
+            // A heavy that breaks posture causes an immediate fall. Any clean
+            // follow-up hit during an existing break also causes a fall.
+            reaction = fromBack ? CombatReaction.KnockdownFront : CombatReaction.KnockdownBack;
         else if (blocked) return;
         else if (IsPostureBroken) return; // The guard-break animation has priority.
         else if (baseDamage >= 40f) reaction = CombatReaction.HeavyStagger;
