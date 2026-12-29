@@ -1262,6 +1262,10 @@ public sealed class PlayerCombat : NetworkBehaviour
             {
                 guardHeld = true;
                 pendingParryUntil = 0;
+                // A hold requested during a heavy must not cancel its windup
+                // or bypass the heavy-specific follow-through window.
+                if (Current == Phase.QuickHeavy || Current == Phase.Heavy || Current == Phase.HeavyRepeat)
+                    attackOverridesGuard = true;
                 TryBeginGuard();
             }
             else if (CanInterruptForDefense())
@@ -1324,11 +1328,12 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (Current == Phase.Recovery || Current == Phase.Recovery2)
             return PhaseFrame >= 6f;
 
-        // Light 3 contains its own recovery. Use its existing cancel point.
-        // Heavy attacks retain their previous post-hit-window guard timing.
+        // Light 3 and both heavy phases contain their own recovery. Use
+        // their authored cancel points rather than cutting off at impact.
         if (!GetHitWindow(out _, out float end, out _))
             return false;
-        float returnFrame = Current == Phase.Light3 ? 26f : end;
+        float returnFrame = Current == Phase.Light3 ? 26f :
+            (Current == Phase.Heavy || Current == Phase.HeavyRepeat) ? 55f : end;
         if (PhaseFrame < returnFrame)
             return false;
         if (previousBladeValid && previousBladePhase == (int)Current && previousBladeFrame < end)
@@ -1662,10 +1667,11 @@ public sealed class PlayerCombat : NetworkBehaviour
             bool enteringParry = Current == Phase.Parry;
             bool returningToGuard = (Current == Phase.BlockIdle && fromAttack) ||
                 (Current == Phase.BlockEnter && (fromAttack || previous == Phase.Ready));
-            float poseBlend = returningToGuard ? 0.16f :
+            bool fromHeavy = previous == Phase.Heavy || previous == Phase.HeavyRepeat;
+            float poseBlend = returningToGuard ? (fromHeavy ? 0.20f : 0.16f) :
                 enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.10f;
             FadeHandling(1f, poseBlend);
-            BlendLocomotion(ReadyState, returningToGuard ? 0.16f :
+            BlendLocomotion(ReadyState, returningToGuard ? poseBlend :
                 enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
             int overlayState = Animator.StringToHash("Weapon Handling." + Current);
             if (handlingWeight > 0.001f)
