@@ -16,7 +16,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         Parry, BlockEnter, BlockIdle, BlockExit, BlockReaction, ParryReaction,
         DodgeForward, DodgeForwardRight, DodgeRight, DodgeBackwardRight, DodgeBackward, DodgeBackwardLeft, DodgeLeft, DodgeForwardLeft,
         DodgeRollForward, DodgeRollForwardRight, DodgeRollRight, DodgeRollBackwardRight, DodgeRollBackward, DodgeRollBackwardLeft, DodgeRollLeft, DodgeRollForwardLeft,
-        GuardQuickDraw, GuardBreak, GuardBreakUnarmed
+        GuardQuickDraw, GuardBreak, GuardBreakUnarmed,
+        HitReactionFront, HitReactionBack, HitReactionLeft, HitReactionRight,
+        HeavyStagger, KnockdownFront, KnockdownBack, GetUpFront, GetUpBack, DeathFront, DeathBack
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -584,7 +586,99 @@ public sealed class PlayerCombat : NetworkBehaviour
     private static readonly int StowState = Animator.StringToHash("Weapon Handling.StowWeapon");
 
     private bool IsGuardBrokenPhase => Current == Phase.GuardBreak || Current == Phase.GuardBreakUnarmed;
-    public bool WeaponDrawn => Current != Phase.Stowed && Current != Phase.Drawing &&
+    private static bool IsReactionPhase(Phase phase) => phase >= Phase.HitReactionFront && phase <= Phase.DeathBack;
+    private CombatReaction CurrentReaction => IsReactionPhase(Current) ?
+        (CombatReaction)((int)Current - (int)Phase.HitReactionFront + 1) : CombatReaction.None;
+    private CombatReaction pendingDamageReaction;
+    private double reactionResistUntil;
+    private readonly NetworkVariable<bool> networkReactionWeaponInHand = new NetworkVariable<bool>(
+        false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private bool offlineReactionWeaponInHand;
+    private bool ReactionWeaponInHand => IsSpawned ? networkReactionWeaponInHand.Value : offlineReactionWeaponInHand;
+    public bool ReactionActive => IsReactionPhase(Current) || pendingDamageReaction != CombatReaction.None;
+    public bool GroundReactionActive => CombatHealth.IsGroundReaction(CurrentReaction) ||
+        CombatHealth.IsGroundReaction(pendingDamageReaction);
+
+    // Resolve after the hit's sweep has finished iterating; no reaction can
+    // mutate another player's active sweep collections inside the resolver.
+    public void QueueDamageReaction(CombatReaction reaction)
+    {
+        if (!(Offline || (IsSpawned && IsServer)) || reaction == CombatReaction.None) return;
+        if (CombatHealth.IsDeathReaction(reaction))
+        {
+            if (!CombatHealth.IsDeathReaction(CurrentReaction)) pendingDamageReaction = reaction;
+            return;
+        }
+        if (health == null || health.IsDead || GroundReactionActive) return;
+        bool knockdown = CombatHealth.IsGroundReaction(reaction);
+        // Knockdown is a heavy follow-up to an already broken guard.
+        if (!knockdown && (ReactionActive || IsGuardBrokenPhase || health.IsPostureBroken || CombatClock < reactionResistUntil)) return;
+        // A committed heavy strike withstands light flinches, but still takes damage.
+        if (CombatHealth.IsLightReaction(reaction) &&
+            (Current == Phase.Heavy || Current == Phase.HeavyRepeat) && PhaseFrame >= 12f && PhaseFrame < 41f) return;
+        // Nonlethal full-body reactions are authored for grounded standing characters.
+        if (IsSpawned && !IsOwner ? presentation == null || !presentation.CanStartRemoteCombat :
+            movement == null || !movement.IsPhysicallyGrounded ||
+            movement.CurrentPosture != PlayerMovement.PostureState.Standing) return;
+        pendingDamageReaction = reaction;
+    }
+
+    private void BeginDamageReaction(CombatReaction reaction)
+    {
+        bool inHand = IsReactionPhase(Current) ? ReactionWeaponInHand :
+            sword != null && handSocket != null ? sword.parent == handSocket : WeaponDrawn;
+        if (IsSpawned) networkReactionWeaponInHand.Value = inHand;
+        else offlineReactionWeaponInHand = inHand;
+        pendingDamageReaction = CombatReaction.None;
+        pendingParryUntil = 0;
+        bufferedDodge = 0;
+        guardComboUntil = 0;
+        attackOverridesGuard = false;
+        CancelTurn();
+        if (CombatHealth.IsDeathReaction(reaction)) guardHeld = false;
+        if (CombatHealth.IsGroundReaction(reaction) && health != null) health.CompletePostureBreak();
+        SetPhase((Phase)((int)Phase.HitReactionFront + (int)reaction - 1));
+    }
+
+    private bool AdvanceDamageReaction()
+    {
+        if (health != null && health.IsDead)
+        {
+            if (!CombatHealth.IsDeathReaction(CurrentReaction))
+                BeginDamageReaction(CombatHealth.IsDeathReaction(pendingDamageReaction) ? pendingDamageReaction : CombatReaction.DeathFront);
+            return true;
+        }
+        if (CombatHealth.IsDeathReaction(CurrentReaction))
+        {
+            BeginDamageReaction(CurrentReaction == CombatReaction.DeathBack ? CombatReaction.GetUpBack : CombatReaction.GetUpFront);
+            return true;
+        }
+        if (pendingDamageReaction != CombatReaction.None)
+        {
+            CombatReaction reaction = pendingDamageReaction;
+            pendingDamageReaction = CombatReaction.None;
+            if (!CombatHealth.IsDeathReaction(reaction) && (CombatHealth.IsGroundReaction(reaction) || health == null || !health.IsPostureBroken))
+            {
+                BeginDamageReaction(reaction);
+                return true;
+            }
+        }
+        if (!IsReactionPhase(Current)) return false;
+        // Guard breaks outrank light/heavy flinches, but never interrupt a fall/get-up.
+        if (health != null && health.IsPostureBroken && !GroundReactionActive) return false;
+        remaining -= Time.deltaTime * CombinedImpactRate;
+        if (remaining > 0f) return true;
+        if (CurrentReaction == CombatReaction.KnockdownFront || CurrentReaction == CombatReaction.KnockdownBack)
+        {
+            BeginDamageReaction(CurrentReaction == CombatReaction.KnockdownBack ? CombatReaction.GetUpBack : CombatReaction.GetUpFront);
+            return true;
+        }
+        reactionResistUntil = CombatClock + 0.65;
+        SetPhase(ReactionWeaponInHand ? (guardHeld ? Phase.BlockEnter : Phase.Ready) : Phase.Stowed);
+        return true;
+    }
+
+    public bool WeaponDrawn => IsReactionPhase(Current) ? ReactionWeaponInHand : Current != Phase.Stowed && Current != Phase.Drawing &&
         Current != Phase.QuickLight && Current != Phase.QuickHeavy && Current != Phase.GuardQuickDraw &&
         Current != Phase.GuardBreakUnarmed;
     public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat &&
@@ -666,6 +760,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         remoteBladeValid = false;
         remoteDiagnosticReceivedAt = -1f;
+        pendingDamageReaction = CombatReaction.None;
+        reactionResistUntil = 0;
+        if (IsServer) networkReactionWeaponInHand.Value = false;
         presented = -1;
         inputReady = false;
         previousGuard = false;
@@ -689,6 +786,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         remoteBladeValid = false;
         remoteDiagnosticReceivedAt = -1f;
+        pendingDamageReaction = CombatReaction.None;
+        reactionResistUntil = 0;
+        offlineReactionWeaponInHand = false;
         offlinePhase = Phase.Stowed;
         offlineStamina = MaxStamina;
         offlineSprintExhausted = localSprintIntent = false;
@@ -733,13 +833,22 @@ public sealed class PlayerCombat : NetworkBehaviour
 
         if ((Application.isEditor || Debug.isDebugBuild) && (Offline || (IsSpawned && IsOwner)) && input != null)
         {
-            bool chord = false, toggle = false;
+            bool chord = false, toggle = false, cycleHealth = false;
             foreach (var device in input.devices)
             {
-                if (device is Keyboard keyboard && keyboard.f8Key.wasPressedThisFrame) toggle = true;
-                if (device is Gamepad pad && pad.leftStickButton.isPressed && pad.rightStickButton.isPressed) chord = true;
+                if (device is Keyboard keyboard)
+                {
+                    if (keyboard.f8Key.wasPressedThisFrame) toggle = true;
+                    if (keyboard.f9Key.wasPressedThisFrame) cycleHealth = true;
+                }
+                if (device is Gamepad pad && pad.leftStickButton.isPressed && pad.rightStickButton.isPressed)
+                {
+                    chord = true;
+                    if (pad.dpad.down.wasPressedThisFrame) cycleHealth = true;
+                }
             }
-            if (toggle || (chord && !previousDiagnosticChord)) diagnosticsVisible = !diagnosticsVisible;
+            if (toggle || (chord && !previousDiagnosticChord && !cycleHealth)) diagnosticsVisible = !diagnosticsVisible;
+            if (cycleHealth && health != null) health.CycleDebugHealthMode();
             previousDiagnosticChord = chord;
         }
         if (!CanTurn && localTurn != 0) CancelTurn();
@@ -773,6 +882,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Stowing: inHand = !ReachedTransfer(StowState, 15f / 24f); break;
             default: inHand = true; break;
         }
+        if (IsReactionPhase(Current)) inHand = ReactionWeaponInHand;
         AttachSword(inHand ? handSocket : hipSeat);
         UpdateStrikeTrail(inHand);
         if (Offline || (IsSpawned && IsServer))
@@ -1115,7 +1225,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         bool remote = IsSpawned && !IsServer;
         bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
-        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 275 : 235), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 320 : 280), GUI.skin.box);
         GUILayout.Label("DNU — ANIMATION STRIKE DIAGNOSTICS");
         GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {(remote ? remoteBladeReady : bladeReady)} | Mask: {hurtboxMask}");
         if (remote)
@@ -1130,6 +1240,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Timer mismatch hits: {diagnosticOutsideHits}");
         GUILayout.Label($"Obstruction rejects: {diagnosticBlocked} | Assisted hits: {diagnosticAssistHits}");
         GUILayout.Label(diagnosticLast);
+        if (health != null)
+        {
+            GUILayout.Label($"HP: {health.CurrentHealth:F1}/{health.MaxHealth:F0} | Test: {health.DebugHealthMode}");
+            GUILayout.Label("F9 / L3+R3+D-pad Down: cycle health mode");
+        }
         GUILayout.EndArea();
         // Draw the unmodified server sample first, then the live local pose on top.
         // These are diagnostic overlays only; EvaluateBlade remains server-authoritative.
@@ -1277,7 +1392,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private bool CanStart()
     {
-        if (IsGuardBrokenPhase || (health != null && (health.IsDead || health.IsPostureBroken)))
+        if (ReactionActive || IsGuardBrokenPhase || (health != null && (health.IsDead || health.IsPostureBroken)))
             return false;
         if (IsSpawned && !IsOwner)
             return presentation != null && presentation.CanStartRemoteCombat;
@@ -1476,7 +1591,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             // Preserve held-block intent during a break, but do not activate it
             // until the vulnerability window has ended.
-            if (action == 5 && (IsGuardBrokenPhase || (health != null && health.IsPostureBroken)))
+            if (action == 5 && (ReactionActive || IsGuardBrokenPhase || (health != null && health.IsPostureBroken)))
             {
                 guardHeld = true;
                 return;
@@ -1595,7 +1710,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         guardComboUntil = 0;
         if (phase == Phase.Ready || phase == Phase.Relaxed || phase == Phase.Stowed || IsDefense(phase) || IsDodgePhase(phase) ||
-            phase == Phase.GuardBreak || phase == Phase.GuardBreakUnarmed)
+            phase == Phase.GuardBreak || phase == Phase.GuardBreakUnarmed || IsReactionPhase(phase))
             attackOverridesGuard = false;
         ResetBladeSweep();
         hitstopIssued = false;
@@ -1605,6 +1720,11 @@ public sealed class PlayerCombat : NetworkBehaviour
             offlinePhase = phase;
 
         queuedAttack = 0;
+        if (IsReactionPhase(phase))
+        {
+            remaining = phaseDuration = CombatHealth.ReactionDuration(CurrentReaction);
+            return;
+        }
         if (IsDodgePhase(phase))
         {
             remaining = DodgeDuration(phase);
@@ -1642,14 +1762,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void AdvancePhase()
     {
-        if (Current != Phase.Stowed && health != null && health.IsDead)
-        {
-            guardHeld = false;
-            pendingParryUntil = 0;
-            bufferedDodge = 0;
-            SetPhase(Phase.Stowed);
-            return;
-        }
+        if (AdvanceDamageReaction()) return;
         if (health != null && health.IsPostureBroken && !IsGuardBrokenPhase)
         {
             // Defer the phase switch until Update so a hit resolver never
@@ -1907,6 +2020,15 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (animator.HasState(0, dodgeState))
                 animator.CrossFadeInFixedTime(dodgeState, dodgeEntryBlend, 0, 0f);
             else Debug.LogError("[Combat] Missing dodge Animator state: " + Current, this);
+            return;
+        }
+        if (IsReactionPhase(Current))
+        {
+            expectedAttackState = 0;
+            int reactionState = Animator.StringToHash("Base Layer." + Current);
+            if (animator.HasState(0, reactionState))
+                animator.CrossFadeInFixedTime(reactionState, 0.09f, 0, 0f);
+            else Debug.LogError("[Combat] Missing reaction Animator state: " + Current, this);
             return;
         }
         if (IsGuardBrokenPhase)

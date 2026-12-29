@@ -65,9 +65,12 @@ public static class CombatDamageResolver
         if (melee && wasBroken) regionalDamage *= targetHealth.PostureVulnerabilityMultiplier;
         float previousHealth = targetHealth.CurrentHealth;
         if (!targetHealth.TryApplyDamage(regionalDamage)) return false;
-        appliedDamage = previousHealth - targetHealth.CurrentHealth;
+        // God mode reports would-be damage for the debug hit pipeline, without reducing HP.
+        appliedDamage = targetHealth.DebugGodMode ? Mathf.Min(previousHealth, regionalDamage) : previousHealth - targetHealth.CurrentHealth;
         if (melee && appliedDamage > 0f && defense == CombatDefenseResult.None && !wasBroken)
             targetHealth.AddPosturePressure(baseDamage * HitPressureScale);
+        if (appliedDamage > 0f)
+            targetHealth.RegisterDamageReaction(attackerRoot, baseDamage, wasBroken, defense == CombatDefenseResult.Block);
         return appliedDamage > 0f;
     }
 }

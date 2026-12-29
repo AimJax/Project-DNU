@@ -2,6 +2,14 @@ using System;
 using UnityEngine;
 using Unity.Netcode;
 
+public enum CombatReaction : byte
+{
+    None, HitReactionFront, HitReactionBack, HitReactionLeft, HitReactionRight,
+    HeavyStagger, KnockdownFront, KnockdownBack, GetUpFront, GetUpBack, DeathFront, DeathBack
+}
+
+public enum CombatDebugHealthMode : byte { Normal, GodMode, SlowHeal }
+
 [DisallowMultipleComponent]
 [RequireComponent(typeof(NetworkObject))]
 public sealed class CombatHealth : NetworkBehaviour
@@ -17,6 +25,147 @@ public sealed class CombatHealth : NetworkBehaviour
             NetworkVariableWritePermission.Server);
 
     private float offlineHealth;
+    // Development-only, per-player health controls. The server owns all changes.
+    private readonly NetworkVariable<byte> networkDebugHealthMode = new NetworkVariable<byte>(
+        0, NetworkVariableReadPermission.Owner, NetworkVariableWritePermission.Server);
+    private CombatDebugHealthMode offlineDebugHealthMode;
+    private float debugHealClock;
+    private const float DebugHealPerSecond = 5f;
+    public CombatDebugHealthMode DebugHealthMode => IsSpawned ?
+        (CombatDebugHealthMode)networkDebugHealthMode.Value : offlineDebugHealthMode;
+    public bool DebugGodMode => (Application.isEditor || Debug.isDebugBuild) &&
+        impactCombat != null && DebugHealthMode == CombatDebugHealthMode.GodMode;
+
+    public void CycleDebugHealthMode()
+    {
+        if ((!Application.isEditor && !Debug.isDebugBuild) || impactCombat == null) return;
+        if (IsSpawned)
+        {
+            if (!IsOwner) return;
+            if (IsServer) AdvanceDebugHealthMode();
+            else CycleDebugHealthModeRpc();
+        }
+        else if (CanModifyHealth()) AdvanceDebugHealthMode();
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void CycleDebugHealthModeRpc() => AdvanceDebugHealthMode();
+
+    private void AdvanceDebugHealthMode()
+    {
+        if ((!Application.isEditor && !Debug.isDebugBuild) || impactCombat == null || !CanModifyHealth()) return;
+        CombatDebugHealthMode mode = (CombatDebugHealthMode)(((int)DebugHealthMode + 1) % 3);
+        if (IsSpawned) networkDebugHealthMode.Value = (byte)mode;
+        else offlineDebugHealthMode = mode;
+        debugHealClock = 0f;
+        if (mode == CombatDebugHealthMode.GodMode)
+        {
+            if (IsDead) TryRevive();
+            else TryRestoreFullHealth();
+        }
+    }
+
+    private void UpdateDebugHealth()
+    {
+        if ((!Application.isEditor && !Debug.isDebugBuild) || impactCombat == null ||
+            !CanModifyHealth() || IsDead || DebugHealthMode != CombatDebugHealthMode.SlowHeal ||
+            CurrentHealth >= MaxHealth) { debugHealClock = 0f; return; }
+        debugHealClock += Time.deltaTime;
+        if (debugHealClock >= 0.2f)
+        {
+            TryHeal(DebugHealPerSecond * debugHealClock);
+            debugHealClock = 0f;
+        }
+    }
+
+    // Dummy reactions are replicated independently; player phases are owned by PlayerCombat.
+    private readonly NetworkVariable<byte> networkDummyReaction = new NetworkVariable<byte>(
+        0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private CombatReaction offlineDummyReaction, presentedDummyReaction;
+    private float dummyReactionRemaining;
+    private double dummyReactionResistUntil;
+    private CombatReaction DummyReaction => IsSpawned ? (CombatReaction)networkDummyReaction.Value : offlineDummyReaction;
+
+    public static bool IsDeathReaction(CombatReaction reaction) => reaction == CombatReaction.DeathFront || reaction == CombatReaction.DeathBack;
+    public static bool IsGroundReaction(CombatReaction reaction) => reaction >= CombatReaction.KnockdownFront && reaction <= CombatReaction.GetUpBack;
+    public static bool IsLightReaction(CombatReaction reaction) => reaction >= CombatReaction.HitReactionFront && reaction <= CombatReaction.HitReactionRight;
+
+    public static float ReactionDuration(CombatReaction reaction)
+    {
+        if (IsLightReaction(reaction)) return 15f / 30f;
+        if (reaction == CombatReaction.HeavyStagger) return 31f / 30f;
+        if (reaction == CombatReaction.KnockdownFront || reaction == CombatReaction.KnockdownBack) return 28f / 30f + 0.35f;
+        if (reaction == CombatReaction.GetUpFront || reaction == CombatReaction.GetUpBack) return 51f / 30f;
+        if (IsDeathReaction(reaction)) return 45f / 30f;
+        return 0f;
+    }
+
+    public void RegisterDamageReaction(Transform attackerRoot, float baseDamage, bool wasBroken, bool blocked)
+    {
+        if (!CanModifyHealth()) return;
+        Vector3 local = attackerRoot != null ? transform.InverseTransformDirection(attackerRoot.position - transform.position) : Vector3.forward;
+        // The front/back clip names refer to the incoming hit direction.
+        bool fromBack = local.z < 0f;
+        CombatReaction reaction;
+        if (IsDead) reaction = fromBack ? CombatReaction.DeathBack : CombatReaction.DeathFront;
+        else if (blocked) return;
+        else if (baseDamage >= 40f && wasBroken) reaction = fromBack ? CombatReaction.KnockdownBack : CombatReaction.KnockdownFront;
+        else if (IsPostureBroken) return; // The guard-break animation has priority.
+        else if (baseDamage >= 40f) reaction = CombatReaction.HeavyStagger;
+        else if (Mathf.Abs(local.x) > Mathf.Abs(local.z))
+            reaction = local.x < 0f ? CombatReaction.HitReactionLeft : CombatReaction.HitReactionRight;
+        else reaction = fromBack ? CombatReaction.HitReactionBack : CombatReaction.HitReactionFront;
+
+        if (impactCombat != null) impactCombat.QueueDamageReaction(reaction);
+        else if (trainingDummy)
+        {
+            if (IsDeathReaction(reaction))
+            {
+                if (!IsDeathReaction(DummyReaction)) SetDummyReaction(reaction);
+            }
+            else if (!IsGroundReaction(DummyReaction) &&
+                (IsGroundReaction(reaction) || (ImpactClock >= dummyReactionResistUntil && DummyReaction == CombatReaction.None)))
+            {
+                if (IsGroundReaction(reaction)) CompletePostureBreak();
+                SetDummyReaction(reaction);
+            }
+        }
+    }
+
+    private void SetDummyReaction(CombatReaction reaction)
+    {
+        if (IsSpawned) networkDummyReaction.Value = (byte)reaction;
+        else offlineDummyReaction = reaction;
+        dummyReactionRemaining = ReactionDuration(reaction);
+    }
+
+    private void UpdateDummyReaction()
+    {
+        if (!trainingDummy || !CanModifyHealth()) return;
+        CombatReaction reaction = DummyReaction;
+        if (IsDead && !IsDeathReaction(reaction)) { SetDummyReaction(CombatReaction.DeathFront); return; }
+        if (reaction == CombatReaction.None) return;
+        if (IsPostureBroken && !IsGroundReaction(reaction) && !IsDeathReaction(reaction))
+        {
+            SetDummyReaction(CombatReaction.None);
+            return;
+        }
+        dummyReactionRemaining -= Time.deltaTime * ReceivedImpactRate;
+        if (IsDeathReaction(reaction))
+        {
+            if (!IsDead) SetDummyReaction(reaction == CombatReaction.DeathBack ? CombatReaction.GetUpBack : CombatReaction.GetUpFront);
+            return;
+        }
+        if (dummyReactionRemaining > 0f) return;
+        if (reaction == CombatReaction.KnockdownFront || reaction == CombatReaction.KnockdownBack)
+            SetDummyReaction(reaction == CombatReaction.KnockdownBack ? CombatReaction.GetUpBack : CombatReaction.GetUpFront);
+        else
+        {
+            SetDummyReaction(CombatReaction.None);
+            dummyReactionResistUntil = ImpactClock + 0.65;
+        }
+    }
+
 
     [Header("Posture")]
     [SerializeField, Min(1f)] private float maxPosture = 100f;
@@ -53,6 +202,7 @@ public sealed class CombatHealth : NetworkBehaviour
     public void AddPosturePressure(float amount)
     {
         if (!CanModifyHealth() || IsDead || IsPostureBroken ||
+            (impactCombat != null ? impactCombat.GroundReactionActive : IsGroundReaction(DummyReaction)) ||
             float.IsNaN(amount) || float.IsInfinity(amount) || amount <= 0f) return;
         SetPosturePressure(PosturePressure + amount);
         postureRecoveryAt = ImpactClock + postureRecoveryDelay;
@@ -102,9 +252,14 @@ public sealed class CombatHealth : NetworkBehaviour
 
     private void PresentDummyPosture()
     {
-        if (!trainingDummy || impactAnimator == null || presentedDummyBreak == IsPostureBroken) return;
-        presentedDummyBreak = IsPostureBroken;
-        int state = Animator.StringToHash(presentedDummyBreak ? "Base Layer.HeavyStagger" : "Base Layer.Idle");
+        if (!trainingDummy || impactAnimator == null) return;
+        CombatReaction reaction = DummyReaction;
+        bool broken = IsPostureBroken && reaction == CombatReaction.None;
+        if (presentedDummyBreak == broken && presentedDummyReaction == reaction) return;
+        presentedDummyBreak = broken;
+        presentedDummyReaction = reaction;
+        string stateName = reaction != CombatReaction.None ? reaction.ToString() : broken ? "HeavyStagger" : "Idle";
+        int state = Animator.StringToHash("Base Layer." + stateName);
         if (impactAnimator.HasState(0, state))
             impactAnimator.CrossFadeInFixedTime(state, 0.10f, 0, 0f);
     }
@@ -158,7 +313,7 @@ public sealed class CombatHealth : NetworkBehaviour
 
     private void LateUpdate()
     {
-        if (recoilBone == null) return;
+        if (recoilBone == null || (impactCombat != null ? impactCombat.ReactionActive : DummyReaction != CombatReaction.None || IsPostureBroken)) return;
         float t = (Time.unscaledTime - recoilStart) / 0.32f;
         if (t < 0f || t >= 1f) return;
         float weight = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t)) * recoilStrength;
@@ -182,9 +337,11 @@ public sealed class CombatHealth : NetworkBehaviour
         RestoreRecoil();
         if (impactAnimator != null && impactCombat == null) impactAnimator.speed = ReceivedImpactRate;
         UpdatePosture();
+        UpdateDummyReaction();
+        UpdateDebugHealth();
         PresentDummyPosture();
         if (!trainingDummy || trainingRegenerationPerSecond <= 0f || !CanModifyHealth()) return;
-        if (CurrentHealth >= MaxHealth) { trainingRegenClock = 0f; return; }
+        if (CurrentHealth >= MaxHealth || (IsDead && dummyReactionRemaining > 0f)) { trainingRegenClock = 0f; return; }
         trainingRegenClock += Time.deltaTime;
         if (trainingRegenClock < 0.2f) return;
         float amount = trainingRegenerationPerSecond * trainingRegenClock;
@@ -222,6 +379,9 @@ public sealed class CombatHealth : NetworkBehaviour
         if (IsServer)
         {
             networkHealth.Value = maxHealth;
+            networkDebugHealthMode.Value = 0;
+            SetDummyReaction(CombatReaction.None);
+            dummyReactionResistUntil = 0;
             ResetPosture();
         }
 
@@ -233,6 +393,12 @@ public sealed class CombatHealth : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         networkHealth.OnValueChanged -= OnHealthChanged;
+        offlineHealth = maxHealth;
+        offlineDebugHealthMode = CombatDebugHealthMode.Normal;
+        debugHealClock = 0f;
+        offlineDummyReaction = presentedDummyReaction = CombatReaction.None;
+        dummyReactionRemaining = 0f;
+        dummyReactionResistUntil = 0;
         offlinePosturePressure = 0f;
         offlinePostureBroken = presentedDummyBreak = false;
         dummyBreakRemaining = 0f;
@@ -263,7 +429,8 @@ public sealed class CombatHealth : NetworkBehaviour
             return false;
         }
 
-        SetHealth(CurrentHealth - amount);
+        // Accept the hit for feedback, posture and reactions, but do not lose HP.
+        if (!DebugGodMode) SetHealth(CurrentHealth - amount);
 
         return true;
     }
