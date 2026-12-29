@@ -48,7 +48,9 @@ public class ThirdPersonCamera : MonoBehaviour
     private float yaw;
     private float pitch = 15f;
     [SerializeField, Min(0f)] private float lockShoulderOffset = 0.85f;
-    [SerializeField, Range(0f, 60f)] private float lockMinimumPitch = 25f;
+    [SerializeField, Range(0f, 60f)] private float lockMinimumPitch = 10f;
+    [SerializeField, Min(0.01f)] private float lockReleaseSmoothTime = 0.30f;
+    private Quaternion lockAimCorrection = Quaternion.identity;
     private float lockFramingWeight;
     private float lockFramingVelocity;
     private float yawVelocity;
@@ -107,6 +109,7 @@ public class ThirdPersonCamera : MonoBehaviour
         pitchVelocity = 0f;
         lockFramingWeight = 0f;
         lockFramingVelocity = 0f;
+        lockAimCorrection = Quaternion.identity;
     }
 
     private void UpdateCursorState()
@@ -304,7 +307,8 @@ public class ThirdPersonCamera : MonoBehaviour
         ValidateTarget();
         ProcessTargetInput(lookInput, usingGamepad);
         lockFramingWeight = Mathf.SmoothDamp(lockFramingWeight,
-            lockedTarget != null ? 1f : 0f, ref lockFramingVelocity, 0.18f);
+            lockedTarget != null ? 1f : 0f, ref lockFramingVelocity,
+            lockedTarget != null ? 0.18f : lockReleaseSmoothTime);
 
         if (lockedTarget != null)
         {
@@ -358,8 +362,11 @@ public class ThirdPersonCamera : MonoBehaviour
         {
             Vector3 aim = AimPoint(lockedTarget) - transform.position;
             if (aim.sqrMagnitude > 0.001f)
-                rotation = Quaternion.Slerp(rotation, Quaternion.LookRotation(aim, Vector3.up), lockFramingWeight);
+                lockAimCorrection = Quaternion.Inverse(rotation) * Quaternion.LookRotation(aim, Vector3.up);
         }
+        // Retain the last local aim correction during release and fade it with
+        // the shoulder offset, rather than dropping it on the unlock frame.
+        rotation *= Quaternion.Slerp(Quaternion.identity, lockAimCorrection, lockFramingWeight);
         float impulse = combat != null ? combat.CameraImpact : 0f;
         transform.rotation = rotation * Quaternion.Euler(
             -1.4f * impulse, 0.65f * impulse * Mathf.Sin(Time.unscaledTime * 70f), 0f);
