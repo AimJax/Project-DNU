@@ -16,6 +16,17 @@ public class PlayerMovement : MonoBehaviour
 
     [Header("References")]
     [SerializeField] private Transform cameraTransform;
+    private ThirdPersonCamera lockCamera;
+    public bool IsLockedOn => lockCamera != null && lockCamera.IsLockedOn;
+
+    private Vector3 LockFacingDirection()
+    {
+        Transform selected = lockCamera != null ? lockCamera.LockTarget : null;
+        if (selected == null) return Vector3.zero;
+        Vector3 delta = selected.position - transform.position;
+        delta.y = 0f;
+        return delta.sqrMagnitude > 0.001f ? delta.normalized : Vector3.zero;
+    }
 
     [Header("Movement")]
     [SerializeField] private float walkSpeed = 2f;
@@ -86,6 +97,12 @@ public class PlayerMovement : MonoBehaviour
             playerInput != null && playerInput.camera != null ? playerInput.camera.transform : transform;
         Vector3 forward = Vector3.ProjectOnPlane(basis.forward, Vector3.up).normalized;
         Vector3 right = Vector3.ProjectOnPlane(basis.right, Vector3.up).normalized;
+        Vector3 lockForward = LockFacingDirection();
+        if (lockForward.sqrMagnitude > 0.001f)
+        {
+            forward = lockForward;
+            right = new Vector3(forward.z, 0f, -forward.x);
+        }
         Vector3 direction = forward * input.y + right * input.x;
         return direction.sqrMagnitude < 0.001f ? -transform.forward : direction.normalized;
     }
@@ -214,6 +231,7 @@ public class PlayerMovement : MonoBehaviour
         {
             cameraTransform = playerInput.camera.transform;
         }
+        lockCamera = cameraTransform != null ? cameraTransform.GetComponent<ThirdPersonCamera>() : null;
     }
 
     private void OnDisable()
@@ -574,7 +592,7 @@ public class PlayerMovement : MonoBehaviour
 
         groundingInitialized = true;
 
-        bool combatRequested = combat != null && combat.InCombat;
+        bool combatRequested = (combat != null && combat.InCombat) || IsLockedOn;
         bool combatBusy = combat != null && combat.IsBusy;
         bool weaponDrawn = combat != null && combat.WeaponDrawn;
 
@@ -676,14 +694,17 @@ public class PlayerMovement : MonoBehaviour
             speed = CombatMoveSpeed * CombatDirectionalScale(input) *
                 (combat != null ? combat.GuardMovementMultiplier : 1f);
 
-        Vector3 facing = CombatMovementActive ? forward : direction;
+        Vector3 lockFacing = LockFacingDirection();
+        Vector3 facing = lockFacing.sqrMagnitude > 0.001f ? lockFacing :
+            (CombatMovementActive ? forward : direction);
+        Vector3 turnForward = lockFacing.sqrMagnitude > 0.001f ? lockFacing : forward;
 
         float attackTurn = combat != null && movementLocked && !recovering &&
             !IsPostureTransitioning && fullyStanding && wasGrounded ? combat.AttackTurnSpeed : 0f;
-        bool authoredTurn = combat != null && combat.UpdateStationaryTurn(forward,
-            !movementLocked && fullyStanding && wasGrounded && input.sqrMagnitude <= 0.01f &&
+        bool authoredTurn = combat != null && combat.UpdateStationaryTurn(turnForward,
+            !IsLockedOn && !movementLocked && fullyStanding && wasGrounded && input.sqrMagnitude <= 0.01f &&
             locomotionSpeed <= 0.08f && HorizontalSpeed <= 0.08f, deltaTime);
-        if (attackTurn > 0f && forward.sqrMagnitude > 0.01f)
+        if (attackTurn > 0f && turnForward.sqrMagnitude > 0.01f)
         {
             if (!attackLookTracking)
             {
@@ -691,7 +712,7 @@ public class PlayerMovement : MonoBehaviour
                 attackLookVelocity = 0f;
                 attackLookTracking = true;
             }
-            float desiredYaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+            float desiredYaw = Mathf.Atan2(turnForward.x, turnForward.z) * Mathf.Rad2Deg;
             attackLookYaw = Mathf.SmoothDampAngle(attackLookYaw, desiredYaw,
                 ref attackLookVelocity, attackLookSmoothTime, Mathf.Infinity, deltaTime);
             transform.rotation = Quaternion.RotateTowards(transform.rotation,

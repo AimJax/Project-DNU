@@ -66,6 +66,8 @@ public class PlayerAnimation : NetworkBehaviour
         Vector2.zero, NetworkVariableReadPermission.Everyone,
         NetworkVariableWritePermission.Owner);
     private PlayerCombat combat;
+    private readonly NetworkVariable<bool> networkLockOn = new NetworkVariable<bool>(
+        false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
 
     public bool CanStartRemoteCombat => networkGrounded.Value &&
         networkPosture.Value == (byte)PlayerMovement.PostureState.Standing &&
@@ -268,6 +270,9 @@ public class PlayerAnimation : NetworkBehaviour
 
     private void UpdateCombatMovement(bool localPlayer, bool grounded)
     {
+        bool locked = localPlayer ? movement.IsLockedOn : networkLockOn.Value;
+        if (localPlayer && IsSpawned && IsOwner && networkLockOn.Value != locked)
+            networkLockOn.Value = locked;
         Vector2 blend = Vector2.zero;
         if (localPlayer)
         {
@@ -290,7 +295,7 @@ public class PlayerAnimation : NetworkBehaviour
 
             blend = grounded ? networkCombatMove.Value : Vector2.zero;
         }
-        animator.SetBool(InCombatHash, combat != null && combat.InCombat);
+        animator.SetBool(InCombatHash, (combat != null && combat.InCombat) || locked);
         // Local velocity is already direction-smoothed by movement. Remote
         // snapshots need a little more interpolation between network updates.
         float combatDamping = grounded ? (localPlayer ? 0.06f : 0.09f) : dampingTime;

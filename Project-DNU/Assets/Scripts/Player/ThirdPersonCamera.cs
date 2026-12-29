@@ -1,4 +1,4 @@
-
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -14,11 +14,8 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float distance = 4f;
 
     [Header("Crouch Camera")]
-    [SerializeField, Min(0f)]
-    private float crouchHeightOffset = 0.4f;
-
-    [SerializeField, Min(0.01f)]
-    private float crouchSmoothTime = 0.05f;
+    [SerializeField, Min(0f)] private float crouchHeightOffset = 0.4f;
+    [SerializeField, Min(0.01f)] private float crouchSmoothTime = 0.05f;
 
     [Header("Vertical Rotation")]
     [SerializeField] private float minPitch = -30f;
@@ -28,18 +25,41 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float collisionRadius = 0.2f;
     [SerializeField] private LayerMask collisionMask;
 
+    [Header("Target Lock-On")]
+    [SerializeField, Min(2f)] private float lockRange = 20f;
+    [SerializeField, Min(0f)] private float releaseExtraRange = 3f;
+    [SerializeField, Range(0.05f, 1f)] private float lockYawSmoothTime = 0.18f;
+    [SerializeField, Range(0.05f, 1f)] private float lockPitchSmoothTime = 0.15f;
+    [SerializeField, Min(0f)] private float occlusionGraceSeconds = 0.8f;
+    [SerializeField] private bool allowPlayerTargets;
+    [SerializeField, Range(0.1f, 1f)] private float attackLookMultiplier = 0.5f;
+
+    private readonly RaycastHit[] lineHits = new RaycastHit[64];
+    private readonly List<CombatHealth> candidates = new List<CombatHealth>(32);
     private PlayerInput playerInput;
     private PlayerMovement playerMovement;
     private PlayerCombat combat;
-    [SerializeField, Range(0.1f, 1f)] private float attackLookMultiplier = 0.5f;
-    private float currentLookMultiplier = 1f;
+    private CombatHealth ownHealth;
+    private CombatHealth lockedTarget;
+    private Camera viewCamera;
     private InputAction lookAction;
+    private InputAction lockAction;
 
     private float yaw;
     private float pitch = 15f;
-
+    private float yawVelocity;
+    private float pitchVelocity;
+    private float currentLookMultiplier = 1f;
     private float currentTargetHeight;
     private float targetHeightVelocity;
+    private float lastVisibleAt;
+    private float mouseSwipe;
+    private float nextSwitchAt;
+    private bool stickSwitchArmed = true;
+
+    // Per-camera, local-only selection. Combat authority never trusts this target.
+    public bool IsLockedOn => lockedTarget != null;
+    public Transform LockTarget => lockedTarget != null ? lockedTarget.transform : null;
 
     private void Start()
     {
@@ -51,7 +71,6 @@ public class ThirdPersonCamera : MonoBehaviour
         }
 
         playerInput = target.GetComponent<PlayerInput>();
-
         if (playerInput == null)
         {
             Debug.LogError("Target has no Player Input.", this);
@@ -61,16 +80,27 @@ public class ThirdPersonCamera : MonoBehaviour
 
         playerMovement = target.GetComponent<PlayerMovement>();
         combat = target.GetComponent<PlayerCombat>();
+        ownHealth = target.GetComponent<CombatHealth>();
+        viewCamera = GetComponent<Camera>();
 
-        lookAction = playerInput.actions.FindAction(
-            "Gameplay/Look", true);
+        lookAction = playerInput.actions.FindAction("Gameplay/Look", true);
+        lockAction = playerInput.actions.FindAction("Gameplay/LockOn", false);
+        if (lockAction == null)
+            Debug.LogError("Gameplay/LockOn action is missing from PlayerControls.", this);
 
         yaw = target.eulerAngles.y;
-
         currentTargetHeight = GetDesiredTargetHeight();
         targetHeightVelocity = 0f;
-
         UpdateCursorState();
+    }
+
+    private void OnDisable()
+    {
+        lockedTarget = null;
+        mouseSwipe = 0f;
+        stickSwitchArmed = true;
+        yawVelocity = 0f;
+        pitchVelocity = 0f;
     }
 
     private void UpdateCursorState()
@@ -85,97 +115,264 @@ public class ThirdPersonCamera : MonoBehaviour
     private float GetDesiredTargetHeight()
     {
         float crouchAmount = playerMovement != null
-            ? Mathf.Clamp01(playerMovement.CrouchAmount)
-            : 0f;
-
-        return targetHeight -
-            crouchHeightOffset * crouchAmount;
+            ? Mathf.Clamp01(playerMovement.CrouchAmount) : 0f;
+        return targetHeight - crouchHeightOffset * crouchAmount;
     }
 
     private void UpdateCameraHeight()
     {
-        float desiredHeight = GetDesiredTargetHeight();
-
         currentTargetHeight = Mathf.SmoothDamp(
             currentTargetHeight,
-            desiredHeight,
+            GetDesiredTargetHeight(),
             ref targetHeightVelocity,
             Mathf.Max(0.01f, crouchSmoothTime),
             Mathf.Infinity,
             Time.deltaTime);
     }
 
-    private void LateUpdate()
+    private static Vector3 AimPoint(CombatHealth candidate)
     {
-        if (target == null ||
-            playerInput == null ||
-            !playerInput.inputIsActive ||
-            lookAction == null)
+        return candidate.transform.position + Vector3.up * 1.25f;
+    }
+
+    private bool IsTargetEligible(CombatHealth candidate, float range)
+    {
+        if (candidate == null || candidate == ownHealth ||
+            !candidate.gameObject.activeInHierarchy || candidate.IsDead ||
+            (ownHealth != null && ownHealth.IsDead))
+            return false;
+
+        if (!allowPlayerTargets && candidate.GetComponent<PlayerMovement>() != null)
+            return false;
+
+        Vector3 difference = candidate.transform.position - target.position;
+        return difference.sqrMagnitude >= 0.25f && difference.sqrMagnitude <= range * range;
+    }
+
+    private bool HasLineOfSight(CombatHealth candidate)
+    {
+        Vector3 origin = target.position + Vector3.up * currentTargetHeight;
+        Vector3 delta = AimPoint(candidate) - origin;
+        float length = delta.magnitude;
+        if (length < 0.01f) return true;
+
+        int hitCount = Physics.RaycastNonAlloc(
+            origin, delta / length, lineHits, length,
+            ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < hitCount; i++)
         {
+            RaycastHit hit = lineHits[i];
+            if (hit.collider == null || hit.distance >= length - 0.1f) continue;
+            Transform hitTransform = hit.collider.transform;
+            if (hitTransform == target || hitTransform.IsChildOf(target) ||
+                hitTransform == candidate.transform || hitTransform.IsChildOf(candidate.transform))
+                continue;
+            return false;
+        }
+        return true;
+    }
+
+    private void RefreshCandidates()
+    {
+        candidates.Clear();
+        CombatHealth[] found = FindObjectsByType<CombatHealth>(FindObjectsSortMode.None);
+        foreach (CombatHealth candidate in found)
+        {
+            if (IsTargetEligible(candidate, lockRange) && HasLineOfSight(candidate))
+                candidates.Add(candidate);
+        }
+    }
+
+    private void AcquireTarget()
+    {
+        RefreshCandidates();
+        CombatHealth best = null;
+        float bestScore = float.PositiveInfinity;
+        foreach (CombatHealth candidate in candidates)
+        {
+            Vector3 screen = viewCamera.WorldToViewportPoint(AimPoint(candidate));
+            if (screen.z <= 0f || screen.x < 0.05f || screen.x > 0.95f ||
+                screen.y < 0.05f || screen.y > 0.95f)
+                continue;
+            float score = Mathf.Abs(screen.x - 0.5f) * 2f +
+                Mathf.Abs(screen.y - 0.5f) * 1.3f +
+                Vector3.Distance(target.position, candidate.transform.position) * 0.008f;
+            if (score >= bestScore) continue;
+            best = candidate;
+            bestScore = score;
+        }
+        SetTarget(best);
+    }
+
+    private void SetTarget(CombatHealth candidate)
+    {
+        lockedTarget = candidate;
+        lastVisibleAt = Time.unscaledTime;
+        mouseSwipe = 0f;
+        nextSwitchAt = Time.unscaledTime + 0.22f;
+        stickSwitchArmed = false;
+    }
+
+    private void SwitchTarget(int direction)
+    {
+        if (lockedTarget == null) return;
+        RefreshCandidates();
+        Vector3 currentDirection = lockedTarget.transform.position - target.position;
+        float currentYaw = Mathf.Atan2(currentDirection.x, currentDirection.z) * Mathf.Rad2Deg;
+        CombatHealth best = null;
+        float bestScore = float.PositiveInfinity;
+        foreach (CombatHealth candidate in candidates)
+        {
+            if (candidate == lockedTarget) continue;
+            Vector3 delta = candidate.transform.position - target.position;
+            float candidateYaw = Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg;
+            float angle = Mathf.DeltaAngle(currentYaw, candidateYaw) * direction;
+            if (angle <= 2f || angle > 140f) continue;
+            float score = angle + delta.magnitude * 0.15f;
+            if (score >= bestScore) continue;
+            bestScore = score;
+            best = candidate;
+        }
+        if (best != null) SetTarget(best);
+    }
+
+    private void ValidateTarget()
+    {
+        if (lockedTarget == null) return;
+        if (!IsTargetEligible(lockedTarget, lockRange + releaseExtraRange))
+        {
+            SetTarget(null);
             return;
         }
+        if (HasLineOfSight(lockedTarget))
+            lastVisibleAt = Time.unscaledTime;
+        else if (Time.unscaledTime - lastVisibleAt > occlusionGraceSeconds)
+            SetTarget(null);
+    }
 
-        Vector2 lookInput =
-            lookAction.ReadValue<Vector2>();
-
-        bool usingGamepad =
-            playerInput.currentControlScheme == "Gamepad";
-
-        float lookMultiplier = usingGamepad
-            ? gamepadSensitivity * Time.deltaTime
-            : sensitivity;
-
-        float desiredLookMultiplier = combat != null && combat.AttackTurnSpeed > 0f ? attackLookMultiplier : 1f;
-        currentLookMultiplier = Mathf.Lerp(currentLookMultiplier, desiredLookMultiplier,
-            1f - Mathf.Exp(-Time.deltaTime / 0.08f));
-        lookMultiplier *= currentLookMultiplier;
-
-        if (usingGamepad ||
-            Cursor.lockState == CursorLockMode.Locked)
+    private void ProcessTargetInput(Vector2 lookInput, bool gamepad)
+    {
+        if (lockAction != null && lockAction.WasPressedThisFrame())
         {
-            yaw += lookInput.x * lookMultiplier;
-            pitch -= lookInput.y * lookMultiplier;
+            if (lockedTarget != null) SetTarget(null);
+            else AcquireTarget();
+            return;
         }
+        if (lockedTarget == null) return;
+        if (gamepad)
+        {
+            if (Mathf.Abs(lookInput.x) < 0.35f) stickSwitchArmed = true;
+            if (stickSwitchArmed && Mathf.Abs(lookInput.x) > 0.78f &&
+                Mathf.Abs(lookInput.x) > Mathf.Abs(lookInput.y) * 1.2f &&
+                Time.unscaledTime >= nextSwitchAt)
+            {
+                stickSwitchArmed = false;
+                SwitchTarget(lookInput.x > 0f ? 1 : -1);
+                nextSwitchAt = Time.unscaledTime + 0.25f;
+            }
+        }
+        else
+        {
+            // Ignore slow camera movement; a deliberate quick horizontal mouse swipe switches.
+            mouseSwipe = mouseSwipe * Mathf.Exp(-Time.unscaledDeltaTime / 0.11f) + lookInput.x;
+            if (Mathf.Abs(mouseSwipe) >= 65f && Time.unscaledTime >= nextSwitchAt)
+            {
+                int direction = mouseSwipe > 0f ? 1 : -1;
+                mouseSwipe = 0f;
+                SwitchTarget(direction);
+                nextSwitchAt = Time.unscaledTime + 0.25f;
+            }
+        }
+    }
 
-        pitch = Mathf.Clamp(
-            pitch,
-            minPitch,
-            maxPitch);
+    private void LateUpdate()
+    {
+        if (target == null || playerInput == null || !playerInput.inputIsActive ||
+            playerInput.currentActionMap == null ||
+            playerInput.currentActionMap.name != "Gameplay" || lookAction == null)
+            return;
 
-        Quaternion rotation =
-            Quaternion.Euler(pitch, yaw, 0f);
-
-        // Follow the coordinated physical posture.
+        Vector2 lookInput = lookAction.ReadValue<Vector2>();
+        bool usingGamepad = playerInput.currentControlScheme == "Gamepad";
         UpdateCameraHeight();
+        ValidateTarget();
+        ProcessTargetInput(lookInput, usingGamepad);
 
-        Vector3 pivot =
-            target.position +
-            Vector3.up * currentTargetHeight;
-
-        Vector3 direction =
-            rotation * Vector3.back;
-
-        float actualDistance = distance;
-
-        if (Physics.SphereCast(
-            pivot,
-            collisionRadius,
-            direction,
-            out RaycastHit hit,
-            distance,
-            collisionMask,
-            QueryTriggerInteraction.Ignore))
+        if (lockedTarget != null)
         {
-            actualDistance = Mathf.Max(
-                0.1f,
-                hit.distance - 0.05f);
+            Vector3 pivot = target.position + Vector3.up * currentTargetHeight;
+            Vector3 toEnemy = AimPoint(lockedTarget) - pivot;
+            if (toEnemy.sqrMagnitude > 0.001f)
+            {
+                float wantedYaw = Mathf.Atan2(toEnemy.x, toEnemy.z) * Mathf.Rad2Deg;
+                float horizontal = new Vector2(toEnemy.x, toEnemy.z).magnitude;
+                float wantedPitch = -Mathf.Atan2(toEnemy.y, horizontal) * Mathf.Rad2Deg;
+                yaw = Mathf.SmoothDampAngle(yaw, wantedYaw, ref yawVelocity, lockYawSmoothTime);
+                pitch = Mathf.SmoothDampAngle(pitch, Mathf.Clamp(wantedPitch, minPitch, maxPitch),
+                    ref pitchVelocity, lockPitchSmoothTime);
+            }
+        }
+        else
+        {
+            yawVelocity = 0f;
+            pitchVelocity = 0f;
+            float lookMultiplier = usingGamepad ? gamepadSensitivity * Time.deltaTime : sensitivity;
+            float wantedMultiplier = combat != null && combat.AttackTurnSpeed > 0f
+                ? attackLookMultiplier : 1f;
+            currentLookMultiplier = Mathf.Lerp(
+                currentLookMultiplier, wantedMultiplier,
+                1f - Mathf.Exp(-Time.deltaTime / 0.08f));
+            lookMultiplier *= currentLookMultiplier;
+
+            if (usingGamepad || Cursor.lockState == CursorLockMode.Locked)
+            {
+                yaw += lookInput.x * lookMultiplier;
+                pitch -= lookInput.y * lookMultiplier;
+            }
         }
 
-        transform.position =
-            pivot + direction * actualDistance;
+        pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+        Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
+        Vector3 pivotPosition = target.position + Vector3.up * currentTargetHeight;
+        Vector3 direction = rotation * Vector3.back;
+        float actualDistance = distance;
+        if (Physics.SphereCast(pivotPosition, collisionRadius, direction,
+            out RaycastHit hit, distance, collisionMask, QueryTriggerInteraction.Ignore))
+            actualDistance = Mathf.Max(0.1f, hit.distance - 0.05f);
 
+        transform.position = pivotPosition + direction * actualDistance;
         float impulse = combat != null ? combat.CameraImpact : 0f;
-        // Rotation-only impulse preserves camera collision clearance and never feeds back into aim.
-        transform.rotation = rotation * Quaternion.Euler(-1.4f * impulse, 0.65f * impulse * Mathf.Sin(Time.unscaledTime * 70f), 0f);
+        transform.rotation = rotation * Quaternion.Euler(
+            -1.4f * impulse, 0.65f * impulse * Mathf.Sin(Time.unscaledTime * 70f), 0f);
+    }
+
+    private void OnGUI()
+    {
+        if (lockedTarget == null || viewCamera == null || !viewCamera.enabled ||
+            playerInput == null || !playerInput.inputIsActive ||
+            Event.current.type != EventType.Repaint)
+            return;
+
+        Vector3 point = viewCamera.WorldToScreenPoint(AimPoint(lockedTarget));
+        Rect viewport = viewCamera.pixelRect;
+        if (point.z <= 0f || point.x < viewport.xMin || point.x > viewport.xMax ||
+            point.y < viewport.yMin || point.y > viewport.yMax)
+            return;
+
+        float x = point.x;
+        float y = Screen.height - point.y;
+        Color original = GUI.color;
+        GUI.color = new Color(1f, 0.9f, 0.65f, 0.95f);
+        Texture2D white = Texture2D.whiteTexture;
+        // Local camera viewport and target screen point: independent couch co-op indicators.
+        GUI.DrawTexture(new Rect(x - 15f, y - 15f, 10f, 2f), white);
+        GUI.DrawTexture(new Rect(x - 15f, y - 15f, 2f, 10f), white);
+        GUI.DrawTexture(new Rect(x + 5f, y - 15f, 10f, 2f), white);
+        GUI.DrawTexture(new Rect(x + 13f, y - 15f, 2f, 10f), white);
+        GUI.DrawTexture(new Rect(x - 15f, y + 13f, 10f, 2f), white);
+        GUI.DrawTexture(new Rect(x - 15f, y + 5f, 2f, 10f), white);
+        GUI.DrawTexture(new Rect(x + 5f, y + 13f, 10f, 2f), white);
+        GUI.DrawTexture(new Rect(x + 13f, y + 5f, 2f, 10f), white);
+        GUI.color = original;
     }
 }
