@@ -29,7 +29,11 @@ public sealed class PlayerCombat : NetworkBehaviour
     [SerializeField, Range(0f, 1f)] private float blockDamageReduction = 1f;
     [SerializeField, Range(0.1f, 1f)] private float guardMovementMultiplier = 0.6f;
     [SerializeField] private AudioClip blockClashOverride, parryClashOverride;
-    private static AudioClip defaultBlockClash, defaultParryClash;
+    private AudioClip defaultBlockClash, defaultParryClash;
+    private const float GuardHoldThreshold = 0.10f;
+    private float guardPressedAt;
+    private bool guardClassifying, guardHoldSent;
+    private double pendingParryUntil;
     private AudioSource defenseAudio;
     private double nextParryAllowedAt;
     private bool guardHeld, previousGuard;
@@ -46,13 +50,13 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (!IsBusy || Current == Phase.ExitCombat || Current == Phase.BlockExit) return true;
         switch (Current)
         {
-            case Phase.Light: return PhaseFrame < 5f;
-            case Phase.Light2: return PhaseFrame < 3f;
-            case Phase.Light3: return PhaseFrame < 5f;
+            case Phase.Light: return PhaseFrame < 5f || PhaseFrame >= 15f;
+            case Phase.Light2: return PhaseFrame < 3f || PhaseFrame >= 11f;
+            case Phase.Light3: return PhaseFrame < 5f || PhaseFrame >= 16f;
             case Phase.Heavy:
-            case Phase.HeavyRepeat: return PhaseFrame < 12f;
+            case Phase.HeavyRepeat: return PhaseFrame < 12f || PhaseFrame >= 41f;
             case Phase.Recovery:
-            case Phase.Recovery2: return RecoveryCancelable;
+            case Phase.Recovery2: return true;
             default: return false;
         }
     }
@@ -253,6 +257,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     public override void OnDestroy()
     {
         if (strikeMaterial != null) Destroy(strikeMaterial);
+        if (defaultBlockClash != null) Destroy(defaultBlockClash);
+        if (defaultParryClash != null) Destroy(defaultParryClash);
         base.OnDestroy();
     }
 
@@ -491,6 +497,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         charging = false;
         guardHeld = false;
         previousGuard = false;
+        guardClassifying = guardHoldSent = false;
+        pendingParryUntil = 0;
         nextParryAllowedAt = 0;
         offlineHitstopUntil = 0;
         if (animator != null) animator.speed = 1f;
@@ -1006,7 +1014,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (!input.isActiveAndEnabled || !input.inputIsActive ||
             input.currentActionMap == null || input.currentActionMap.name != "Gameplay")
         {
-            if (inputReady && previousGuard) Request(4);
+            if (inputReady && guardHoldSent) Request(4);
+            guardClassifying = guardHoldSent = false;
             previousGuard = false;
             inputReady = false;
             charging = false;
@@ -1039,12 +1048,29 @@ public sealed class PlayerCombat : NetworkBehaviour
             previousAttack = attack;
             previousDraw = draw;
             previousGuard = guard;
+            guardClassifying = guardHoldSent = false;
             inputReady = true;
             return;
         }
 
-        if (guard && !previousGuard) Request(3);
-        else if (!guard && previousGuard) Request(4);
+        if (guard && !previousGuard)
+        {
+            guardPressedAt = Time.unscaledTime;
+            guardClassifying = true;
+            guardHoldSent = false;
+        }
+        if (guard && guardClassifying && !guardHoldSent &&
+            Time.unscaledTime - guardPressedAt >= GuardHoldThreshold)
+        {
+            guardHoldSent = true;
+            Request(5);
+        }
+        if (!guard && previousGuard && guardClassifying)
+        {
+            if (guardHoldSent) Request(4);
+            else Request(3);
+            guardClassifying = guardHoldSent = false;
+        }
         if (!guard && !IsDefense(Current) && (!IsBusy || CanBufferAttack) && CanStart())
         {
             if (!IsBusy && draw && !previousDraw)
@@ -1102,25 +1128,19 @@ public sealed class PlayerCombat : NetworkBehaviour
                 SetPhase(Phase.BlockExit);
             return;
         }
-        if (action == 3)
+        if (action == 3 || action == 5)
         {
             if (!CanStart()) return;
-            if (IsDefense(Current) && Current != Phase.BlockExit)
+            if (action == 5)
             {
                 guardHeld = true;
-                return;
+                pendingParryUntil = 0;
+                TryBeginGuard();
             }
-            if (!CanInterruptForDefense()) return;
-            guardHeld = true;
-            if (Current == Phase.Stowed)
-                SetPhase(Phase.Drawing);
-            else if (CombatClock < nextParryAllowedAt)
-                SetPhase(Phase.BlockEnter);
-            else
-            {
-                nextParryAllowedAt = CombatClock + parryRearmSeconds;
-                SetPhase(Phase.Parry);
-            }
+            else if (CanInterruptForDefense())
+                TryBeginParry();
+            else if (IsStrikePhase || Current == Phase.Recovery || Current == Phase.Recovery2)
+                pendingParryUntil = CombatClock + 0.20;
             return;
         }
         if (action > 2 || !CanStart() || guardHeld || IsDefense(Current))
@@ -1138,6 +1158,27 @@ public sealed class PlayerCombat : NetworkBehaviour
             SetPhase(action == 1 ? Phase.QuickLight : Phase.QuickHeavy);
         else
             SetPhase(action == 1 ? Phase.Light : Phase.Heavy);
+    }
+
+    private void TryBeginGuard()
+    {
+        if (!guardHeld || !CanStart() || !CanInterruptForDefense()) return;
+        if (Current == Phase.Stowed) SetPhase(Phase.Drawing);
+        else SetPhase(Phase.BlockEnter);
+    }
+
+    private void TryBeginParry()
+    {
+        pendingParryUntil = 0;
+        if (!CanStart() || !CanInterruptForDefense()) return;
+        if (Current == Phase.Stowed)
+        {
+            SetPhase(Phase.Drawing);
+            return;
+        }
+        if (CombatClock < nextParryAllowedAt) return;
+        nextParryAllowedAt = CombatClock + parryRearmSeconds;
+        SetPhase(Phase.Parry);
     }
 
     private void SetPhase(Phase phase)
@@ -1180,8 +1221,24 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         if (Current != Phase.Stowed && health != null && health.IsDead)
         {
+            guardHeld = false;
+            pendingParryUntil = 0;
             SetPhase(Phase.Stowed);
             return;
+        }
+        if (guardHeld && CanInterruptForDefense() && CanStart())
+        {
+            TryBeginGuard();
+            return;
+        }
+        if (pendingParryUntil > 0)
+        {
+            if (CombatClock > pendingParryUntil) pendingParryUntil = 0;
+            else if (CanInterruptForDefense() && CanStart())
+            {
+                TryBeginParry();
+                return;
+            }
         }
         if (Current == Phase.Ready)
         {
