@@ -48,7 +48,7 @@ public class ThirdPersonCamera : MonoBehaviour
     private float yaw;
     private float pitch = 15f;
     [SerializeField, Min(0f)] private float lockShoulderOffset = 0.85f;
-    [SerializeField, Range(0f, 60f)] private float lockMinimumPitch = 10f;
+    [SerializeField, Range(0f, 60f)] private float lockMinimumPitch = 16f;
     [SerializeField, Min(0.01f)] private float lockReleaseSmoothTime = 0.30f;
     private Quaternion lockAimCorrection = Quaternion.identity;
     private float lockFramingWeight;
