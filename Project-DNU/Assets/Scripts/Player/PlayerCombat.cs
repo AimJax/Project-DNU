@@ -1119,19 +1119,19 @@ public sealed class PlayerCombat : NetworkBehaviour
             }
             else
             {
-                FadeHandling(0f, lastHandlingPhase == Phase.Drawing ? 0.22f : 0.25f);
+                FadeHandling(0f, previous == Phase.ExitCombat ? 0.32f : lastHandlingPhase == Phase.Drawing ? 0.22f : 0.25f);
             }
         }
         if (Handling && handlingLayer >= 0)
         {
             lastHandlingPhase = Current;
-            FadeHandling(1f, Current == Phase.ExitCombat ? 0.18f : 0.15f);
+            FadeHandling(1f, Current == Phase.ExitCombat ? 0.30f : 0.15f);
             string overlay = Current == Phase.Drawing ? "NormalDraw" : Current == Phase.Stowing ? "StowWeapon" : "ExitCombat";
             string baseState = Current == Phase.Stowing ? "Base Layer.Locomotion" : "Base Layer.ShortswordHandling.RelaxedLocomotion";
-            BlendLocomotion(Animator.StringToHash(baseState), Current == Phase.ExitCombat ? 0.18f : 0.15f);
+            BlendLocomotion(Animator.StringToHash(baseState), Current == Phase.ExitCombat ? 0.38f : 0.15f);
             int overlayState = Animator.StringToHash("Weapon Handling." + overlay);
             if (handlingWeight > 0.001f)
-                animator.CrossFadeInFixedTime(overlayState, 0.10f, handlingLayer, 0f);
+                animator.CrossFadeInFixedTime(overlayState, Current == Phase.ExitCombat ? 0.20f : 0.10f, handlingLayer, 0f);
             else
                 animator.Play(overlayState, handlingLayer, 0f);
             return;
@@ -1145,7 +1145,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 state = "Base Layer.Locomotion"; blend = 0.08f; break;
             case Phase.Drawing: state = "Base Layer.ShortswordHandling.NormalDraw"; break;
             case Phase.Ready: state = "Base Layer.ShortswordCombat.CombatIdle"; blend = 0.05f; break;
-            case Phase.Relaxed: state = "Base Layer.ShortswordHandling.RelaxedLocomotion"; blend = 0.08f; break;
+            case Phase.Relaxed: state = "Base Layer.ShortswordHandling.RelaxedLocomotion"; blend = previous == Phase.ExitCombat ? 0.30f : 0.08f; break;
             case Phase.Stowing: state = "Base Layer.ShortswordHandling.StowWeapon"; break;
             case Phase.QuickLight:
             case Phase.QuickHeavy: state = "Base Layer.ShortswordHandling.QuickDraw"; break;
