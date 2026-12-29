@@ -69,6 +69,11 @@ public class PlayerAnimation : NetworkBehaviour
     private readonly NetworkVariable<bool> networkLockOn = new NetworkVariable<bool>(
         false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
 
+    // The owner reads its own camera; observers use the existing replicated
+    // lock-on flag. A stowed weapon must never force combat locomotion.
+    public bool LockedCombatStance => combat != null && combat.WeaponDrawn &&
+        (IsSpawned && !IsOwner ? networkLockOn.Value : movement != null && movement.IsLockedOn);
+
     public bool CanStartRemoteCombat => networkGrounded.Value &&
         networkPosture.Value == (byte)PlayerMovement.PostureState.Standing &&
         !networkHardLanding.Value;
@@ -270,7 +275,7 @@ public class PlayerAnimation : NetworkBehaviour
 
     private void UpdateCombatMovement(bool localPlayer, bool grounded)
     {
-        bool locked = localPlayer ? movement.IsLockedOn && combat != null && combat.WeaponDrawn : networkLockOn.Value;
+        bool locked = LockedCombatStance;
         if (localPlayer && IsSpawned && IsOwner && networkLockOn.Value != locked)
             networkLockOn.Value = locked;
         Vector2 blend = Vector2.zero;

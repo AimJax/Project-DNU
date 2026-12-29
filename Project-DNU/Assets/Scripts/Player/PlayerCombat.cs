@@ -327,7 +327,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     private readonly NetworkVariable<int> networkTurn = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
     private int localTurn, presentedTurn;
     private float turnElapsed, turnStartYaw, turnYawDelta;
-    private bool turnLockedFacing;
+    private bool turnLockedFacing, presentedLockStance;
+    private bool LockedCombatStance => presentation != null && presentation.LockedCombatStance;
     private bool CanTurn => (Current == Phase.Ready || Current == Phase.Relaxed) && (health == null || !health.IsDead);
     private int TurnCode => IsSpawned && !IsOwner ? networkTurn.Value : localTurn;
     private void SetTurn(int code)
@@ -349,13 +350,26 @@ public sealed class PlayerCombat : NetworkBehaviour
     }
     private void PresentTurn()
     {
+        if (animator == null) return;
         int code = CanTurn ? TurnCode : 0;
-        if (code == presentedTurn || animator == null) return;
+        bool locked = LockedCombatStance;
+        bool lockStanceChanged = locked != presentedLockStance;
+        presentedLockStance = locked;
+        int idleState = Current == Phase.Ready || locked ? ReadyState : RelaxedState;
+
+        if (code == presentedTurn)
+        {
+            // A lock toggle with an otherwise unchanged Relaxed phase still
+            // needs an explicit locomotion handoff after a combat turn.
+            if (code == 0 && CanTurn && Current == Phase.Relaxed && lockStanceChanged)
+                BlendLocomotion(idleState, 0.12f);
+            return;
+        }
         presentedTurn = code;
         if (code != 0)
             animator.CrossFadeInFixedTime(TurnHash(code), 0.08f, 0, 0f);
         else if (CanTurn)
-            animator.CrossFadeInFixedTime(Current == Phase.Ready ? ReadyState : RelaxedState, 0.12f, 0, 0f);
+            animator.CrossFadeInFixedTime(idleState, 0.12f, 0, 0f);
     }
     // Returns true while stationary facing is handled by authored turns.
     public bool UpdateStationaryTurn(Vector3 forward, bool eligible, float dt, bool lockedFacing = false)
@@ -566,6 +580,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         offlinePhase = Phase.Stowed;
         localTurn = presentedTurn = 0;
+        presentedLockStance = false;
         presented = -1;
         inputReady = false;
         charging = false;
@@ -1626,7 +1641,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             : (IsDodgePhase(previous) ? 0.10f : 0.08f);
 
         animator.SetBool("WeaponDrawn", WeaponDrawn);
-        animator.SetBool("InCombat", InCombat);
+        animator.SetBool("InCombat", InCombat || LockedCombatStance);
         animator.SetInteger("AttackIndex", 0);
         animator.ResetTrigger("Attack");
         animator.ResetTrigger("DrawWeapon");
@@ -1659,7 +1674,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             lastHandlingPhase = Current;
             if (handlingLayer >= 0)
                 FadeHandling(0f, 0.12f);
-            BlendLocomotion(RelaxedState, 0.38f);
+            BlendLocomotion(LockedCombatStance ? ReadyState : RelaxedState, 0.38f);
             return;
         }
         if (IsDodging)
@@ -1720,7 +1735,10 @@ public sealed class PlayerCombat : NetworkBehaviour
                 state = "Base Layer.Locomotion"; blend = 0.08f; break;
             case Phase.Drawing: state = "Base Layer.ShortswordHandling.NormalDraw"; break;
             case Phase.Ready: state = "Base Layer.ShortswordCombat.CombatIdle"; blend = 0.05f; break;
-            case Phase.Relaxed: state = "Base Layer.ShortswordHandling.RelaxedLocomotion"; blend = previous == Phase.ExitCombat ? 0.30f : 0.08f; break;
+            case Phase.Relaxed:
+                state = LockedCombatStance ? "Base Layer.ShortswordCombat.CombatIdle" : "Base Layer.ShortswordHandling.RelaxedLocomotion";
+                blend = previous == Phase.ExitCombat ? 0.30f : 0.08f;
+                break;
             case Phase.Stowing: state = "Base Layer.ShortswordHandling.StowWeapon"; break;
             case Phase.QuickLight:
             case Phase.GuardQuickDraw:
