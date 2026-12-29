@@ -228,8 +228,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     public CombatDefenseResult ResolveIncomingMelee(Transform attackerRoot, float incomingDamage)
     {
         if (!(Offline || (IsSpawned && IsServer)) || attackerRoot == null ||
-            health == null || health.IsDead || health.IsPostureBroken || !WeaponDrawn) return CombatDefenseResult.None;
+            health == null || health.IsDead) return CombatDefenseResult.None;
         if (DodgeInvulnerable) return CombatDefenseResult.Dodge;
+        if (health.IsPostureBroken || !WeaponDrawn) return CombatDefenseResult.None;
         Vector3 toward = attackerRoot.position - transform.position;
         toward.y = 0f;
         Vector3 forward = transform.forward;
@@ -392,7 +393,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             return Mathf.Lerp(0.035f, 1f, Mathf.SmoothStep(0f, 1f, (t - 0.72f) / 0.28f));
         }
     }
-    private float CombinedImpactRate => Mathf.Min(ImpactRate, health != null ? health.ReceivedImpactRate : 1f);
+    private float CombinedImpactRate => ProtectedDefenseAction ? 1f : Mathf.Min(ImpactRate, health != null ? health.ReceivedImpactRate : 1f);
 
     private void PresentImpact(Vector3 point, Vector3 direction, float strength)
     {
@@ -634,6 +635,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         }
         if (health == null || health.IsDead || GroundReactionActive) return;
+        if (ProtectedDefenseAction) return;
         bool knockdown = CombatHealth.IsGroundReaction(reaction);
         // Knockdown is a heavy follow-up to an already broken guard.
         if (!knockdown && (ReactionActive || IsGuardBrokenPhase || health.IsPostureBroken || CombatClock < reactionResistUntil)) return;
@@ -665,6 +667,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         SetPhase((Phase)((int)Phase.HitReactionFront + (int)reaction - 1));
     }
 
+    private bool ProtectedDefenseAction => IsDodging || Current == Phase.Parry || Current == Phase.ParryReaction;
+
     private bool AdvanceDamageReaction()
     {
         if (health != null && health.IsDead)
@@ -678,6 +682,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             BeginDamageReaction(CurrentReaction == CombatReaction.DeathBack ? CombatReaction.GetUpBack : CombatReaction.GetUpFront);
             return true;
         }
+        if (ProtectedDefenseAction) pendingDamageReaction = CombatReaction.None;
         if (pendingDamageReaction != CombatReaction.None)
         {
             CombatReaction reaction = pendingDamageReaction;
@@ -1655,7 +1660,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (action == 4)
         {
             guardHeld = false;
-            pendingParryUntil = 0;
+            // Releasing a tap must not erase a buffered deflection.
             guardComboUntil = 0;
             if (Current == Phase.BlockIdle || Current == Phase.BlockEnter)
                 SetPhase(Phase.BlockExit);
@@ -1760,7 +1765,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private bool CanBeginParryFromPhase() =>
         Current == Phase.BlockEnter || Current == Phase.BlockIdle ||
         Current == Phase.BlockReaction || Current == Phase.ParryReaction ||
-        CanInterruptForDefense();
+        Current == Phase.Parry || CanInterruptForDefense();
 
     private void TryBeginParry()
     {
@@ -1837,7 +1842,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void AdvancePhase()
     {
         if (AdvanceDamageReaction()) return;
-        if (health != null && health.IsPostureBroken && !IsGuardBrokenPhase)
+        if (health != null && health.IsPostureBroken && !IsGuardBrokenPhase && !ProtectedDefenseAction)
         {
             // Defer the phase switch until Update so a hit resolver never
             // clears blade sweep history while it is enumerating the swing.
