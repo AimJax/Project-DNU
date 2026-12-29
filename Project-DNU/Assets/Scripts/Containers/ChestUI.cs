@@ -9,11 +9,62 @@ public class ChestUI : MonoBehaviour
     [NoAutoStaticsCleanup]
     private static ChestUI instance;
 
-    private readonly Dictionary<PlayerInput, NetworkChest>
+    private const int Columns = 4;
+
+    private sealed class ChestSession
+    {
+        public NetworkChest chest;
+
+        public bool taking = true;
+
+        public int chestIndex;
+        public int inventoryIndex;
+
+        public int Selected
+        {
+            get => taking
+                ? chestIndex
+                : inventoryIndex;
+
+            set
+            {
+                if (taking)
+                    chestIndex = value;
+                else
+                    inventoryIndex = value;
+            }
+        }
+    }
+
+    private readonly Dictionary<PlayerInput, ChestSession>
         openedChests = new();
 
     private readonly List<PlayerInput>
         closeQueue = new();
+
+    private readonly Color panelColor =
+        new Color(0.065f, 0.075f, 0.085f, 0.98f);
+
+    private readonly Color borderColor =
+        new Color(0.45f, 0.38f, 0.25f, 1f);
+
+    private readonly Color emptyColor =
+        new Color(0.11f, 0.12f, 0.13f, 1f);
+
+    private readonly Color filledColor =
+        new Color(0.20f, 0.19f, 0.16f, 1f);
+
+    private readonly Color selectedColor =
+        new Color(0.32f, 0.26f, 0.16f, 1f);
+
+    private readonly Color accentColor =
+        new Color(0.77f, 0.65f, 0.42f, 1f);
+
+    private GUIStyle titleStyle;
+    private GUIStyle headingStyle;
+    private GUIStyle itemStyle;
+    private GUIStyle quantityStyle;
+    private GUIStyle footerStyle;
 
     [RuntimeInitializeOnLoadMethod(
         RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -26,7 +77,8 @@ public class ChestUI : MonoBehaviour
         RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Initialize()
     {
-        GameObject system = new GameObject("Chest UI");
+        GameObject system =
+            new GameObject("Chest UI");
 
         DontDestroyOnLoad(system);
 
@@ -50,7 +102,7 @@ public class ChestUI : MonoBehaviour
 
         if (instance.openedChests.TryGetValue(
             player, out var current) &&
-            current == chest &&
+            current.chest == chest &&
             InventoryMenuFocus.IsOpen(
                 player,
                 InventoryMenuFocus.Menu.Chest))
@@ -64,7 +116,11 @@ public class ChestUI : MonoBehaviour
             InventoryMenuFocus.Menu.Chest))
             return;
 
-        instance.openedChests[player] = chest;
+        instance.openedChests[player] =
+            new ChestSession
+            {
+                chest = chest
+            };
     }
 
     private void CloseChest(PlayerInput player)
@@ -93,7 +149,9 @@ public class ChestUI : MonoBehaviour
         foreach (var entry in openedChests)
         {
             PlayerInput player = entry.Key;
-            NetworkChest chest = entry.Value;
+            ChestSession session = entry.Value;
+
+            NetworkChest chest = session.chest;
 
             if (player == null ||
                 chest == null ||
@@ -107,20 +165,72 @@ public class ChestUI : MonoBehaviour
                 continue;
             }
 
+            bool gamepadMode =
+                player.currentControlScheme == "Gamepad";
+
             foreach (InputDevice device in player.devices)
             {
-                if (device is Keyboard keyboard &&
-                    keyboard.escapeKey.wasPressedThisFrame)
+                if (!gamepadMode &&
+                    device is Keyboard keyboard)
+                {
+                    if (keyboard.escapeKey
+                        .wasPressedThisFrame)
+                    {
+                        closeQueue.Add(player);
+                        break;
+                    }
+                }
+
+                if (!gamepadMode ||
+                    device is not Gamepad gamepad)
+                    continue;
+
+                if (gamepad.startButton
+                    .wasPressedThisFrame)
                 {
                     closeQueue.Add(player);
                     break;
                 }
 
-                if (device is Gamepad gamepad &&
-                    gamepad.buttonEast.wasPressedThisFrame)
+                if (gamepad.leftShoulder
+                    .wasPressedThisFrame)
                 {
-                    closeQueue.Add(player);
-                    break;
+                    session.taking = !session.taking;
+                }
+
+                bool debugCombination =
+                    gamepad.leftStickButton.isPressed &&
+                    gamepad.rightStickButton.isPressed;
+
+                if (!debugCombination)
+                {
+                    if (gamepad.dpad.left
+                        .wasPressedThisFrame)
+                    {
+                        MoveSelection(
+                            player,
+                            session,
+                            -1
+                        );
+                    }
+                    else if (gamepad.dpad.right
+                        .wasPressedThisFrame)
+                    {
+                        MoveSelection(
+                            player,
+                            session,
+                            1
+                        );
+                    }
+                }
+
+                if (gamepad.buttonNorth
+                    .wasPressedThisFrame)
+                {
+                    TransferSelected(
+                        player,
+                        session
+                    );
                 }
             }
         }
@@ -133,46 +243,250 @@ public class ChestUI : MonoBehaviour
         InventoryMenuFocus.RefreshCursor();
     }
 
+    private PlayerInventory GetSource(
+        PlayerInput player,
+        ChestSession session)
+    {
+        if (session.taking)
+            return session.chest.Storage;
+
+        return player.GetComponent<PlayerInventory>();
+    }
+
+    private void MoveSelection(
+        PlayerInput player,
+        ChestSession session,
+        int direction)
+    {
+        PlayerInventory source =
+            GetSource(player, session);
+
+        if (source == null)
+            return;
+
+        int maxSlots = Mathf.Max(
+            1,
+            session.taking
+                ? session.chest.maxSlots
+                : source.maxSlots
+        );
+
+        session.Selected = Mathf.Clamp(
+            session.Selected,
+            0,
+            maxSlots - 1
+        );
+
+        session.Selected =
+            ((session.Selected + direction) % maxSlots
+             + maxSlots) % maxSlots;
+    }
+
+    private void TransferSelected(
+        PlayerInput player,
+        ChestSession session)
+    {
+        if (!PlayerInteraction.CanControlPlayer(player))
+            return;
+
+        if (!InventoryMenuFocus.IsOpen(
+            player,
+            InventoryMenuFocus.Menu.Chest))
+            return;
+
+        if (session.chest == null ||
+            !session.chest.CanInteract(player.transform))
+            return;
+
+        PlayerInventory source =
+            GetSource(player, session);
+
+        if (source == null)
+            return;
+
+        int index = session.Selected;
+
+        if (index < 0 ||
+            index >= source.Items.Count)
+            return;
+
+        var entry = source.Items[index];
+
+        if (entry == null ||
+            entry.item == null ||
+            entry.stackID == 0 ||
+            entry.quantity <= 0)
+            return;
+
+        ulong stackID = entry.stackID;
+        ItemData item = entry.item;
+
+        if (session.taking)
+        {
+            session.chest.TakeItem(
+                player,
+                stackID,
+                item,
+                1
+            );
+        }
+        else
+        {
+            session.chest.DepositItem(
+                player,
+                stackID,
+                item,
+                1
+            );
+        }
+    }
+
+    private bool CanUseMouse(PlayerInput player)
+    {
+        if (player.currentControlScheme !=
+            "KeyboardMouse")
+            return false;
+
+        foreach (InputDevice device in player.devices)
+        {
+            if (device is Mouse)
+                return true;
+        }
+
+        return false;
+    }
+
+    private void InitializeStyles()
+    {
+        if (titleStyle != null)
+            return;
+
+        titleStyle = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 23,
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.MiddleCenter
+        };
+
+        titleStyle.normal.textColor = accentColor;
+
+        headingStyle = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 14,
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.MiddleCenter
+        };
+
+        headingStyle.normal.textColor = Color.white;
+
+        itemStyle = new GUIStyle(GUI.skin.label)
+        {
+            alignment = TextAnchor.MiddleCenter,
+            wordWrap = true,
+            clipping = TextClipping.Clip
+        };
+
+        itemStyle.normal.textColor = Color.white;
+
+        quantityStyle = new GUIStyle(GUI.skin.label)
+        {
+            alignment = TextAnchor.MiddleRight,
+            fontStyle = FontStyle.Bold
+        };
+
+        quantityStyle.normal.textColor =
+            accentColor;
+
+        footerStyle = new GUIStyle(GUI.skin.label)
+        {
+            alignment = TextAnchor.MiddleCenter,
+            wordWrap = true
+        };
+
+        footerStyle.normal.textColor =
+            new Color(0.87f, 0.87f, 0.84f);
+    }
+
     private void OnGUI()
     {
-        closeQueue.Clear();
+        InitializeStyles();
 
         foreach (var entry in openedChests)
         {
-            if (entry.Key == null ||
-                entry.Value == null)
+            PlayerInput player = entry.Key;
+            ChestSession session = entry.Value;
+
+            if (player == null ||
+                session.chest == null)
                 continue;
 
             if (!InventoryMenuFocus.IsOpen(
-                entry.Key,
+                player,
                 InventoryMenuFocus.Menu.Chest))
                 continue;
 
-            DrawChest(entry.Key, entry.Value);
-        }
+            if (!session.chest.CanInteract(
+                player.transform))
+                continue;
 
-        foreach (PlayerInput player in closeQueue)
-        {
-            CloseChest(player);
+            DrawChest(player, session);
         }
+    }
+
+    private void DrawRectangle(
+        Rect rect,
+        Color color)
+    {
+        Color previous = GUI.color;
+
+        GUI.color = color;
+
+        GUI.DrawTexture(
+            rect,
+            Texture2D.whiteTexture
+        );
+
+        GUI.color = previous;
     }
 
     private void DrawChest(
         PlayerInput player,
-        NetworkChest chest)
+        ChestSession session)
     {
         Camera cam = player.camera;
 
         if (cam == null || !cam.enabled)
             return;
 
+        PlayerInventory inventory =
+            player.GetComponent<PlayerInventory>();
+
+        if (inventory == null)
+            return;
+
+        NetworkChest chest = session.chest;
+
         Rect viewport = cam.pixelRect;
 
         float width = Mathf.Min(
-            800f, viewport.width * 0.95f);
+            900f,
+            viewport.width * 0.94f
+        );
 
         float height = Mathf.Min(
-            480f, viewport.height * 0.9f);
+            500f,
+            viewport.height * 0.90f
+        );
+
+        if (width < 180 || height < 180)
+            return;
+
+        bool compact =
+            width < 620f || height < 360f;
+
+        float pad = compact ? 7f : 16f;
+        float header = compact ? 48f : 70f;
+        float footer = compact ? 38f : 44f;
 
         float x = viewport.x +
             (viewport.width - width) / 2f;
@@ -181,74 +495,114 @@ public class ChestUI : MonoBehaviour
             viewport.yMax +
             (viewport.height - height) / 2f;
 
-        PlayerInventory inventory =
-            player.GetComponent<PlayerInventory>();
+        float panelWidth =
+            (width - pad * 3f) / 2f;
+
+        float contentHeight =
+            height - header - footer;
 
         GUI.BeginGroup(
-            new Rect(x, y, width, height));
-
-        GUI.Box(
-            new Rect(0, 0, width, height), "");
-
-        GUIStyle title =
-            new GUIStyle(GUI.skin.label);
-
-        title.fontSize = 20;
-        title.fontStyle = FontStyle.Bold;
-        title.alignment = TextAnchor.MiddleCenter;
-
-        GUI.Label(
-            new Rect(0, 5, width, 35),
-            chest.chestName.ToUpper(),
-            title
+            new Rect(x, y, width, height)
         );
 
-        float panelWidth = (width - 30f) / 2f;
+        DrawRectangle(
+            new Rect(0, 0, width, height),
+            borderColor
+        );
+
+        DrawRectangle(
+            new Rect(2, 2, width - 4, height - 4),
+            panelColor
+        );
+
+        titleStyle.fontSize =
+            compact ? 16 : 23;
+
+        headingStyle.fontSize =
+            compact ? 10 : 14;
+
+        footerStyle.fontSize =
+            compact ? 9 : 12;
 
         GUI.Label(
-            new Rect(10, 45, panelWidth, 25),
-            "CHEST"
+            new Rect(
+                0, 4, width,
+                compact ? 23 : 35),
+            chest.chestName.ToUpper(),
+            titleStyle
+        );
+
+        int chestCount = chest.Storage != null
+            ? chest.Storage.Items.Count
+            : 0;
+
+        GUI.Label(
+            new Rect(
+                pad,
+                compact ? 26 : 40,
+                panelWidth,
+                22
+            ),
+            $"CHEST {chestCount}/{chest.maxSlots}",
+            headingStyle
         );
 
         GUI.Label(
             new Rect(
-                panelWidth + 20, 45,
-                panelWidth, 25),
-            "YOUR INVENTORY"
+                pad * 2 + panelWidth,
+                compact ? 26 : 40,
+                panelWidth,
+                22
+            ),
+            $"INVENTORY {inventory.Items.Count}/" +
+            $"{inventory.maxSlots}",
+            headingStyle
         );
 
         DrawSlots(
             new Rect(
-                10, 75,
-                panelWidth, height - 125),
+                pad,
+                header,
+                panelWidth,
+                contentHeight
+            ),
             chest.Storage,
             chest.maxSlots,
             player,
-            chest,
+            session,
             true
         );
 
         DrawSlots(
             new Rect(
-                panelWidth + 20, 75,
-                panelWidth, height - 125),
+                pad * 2 + panelWidth,
+                header,
+                panelWidth,
+                contentHeight
+            ),
             inventory,
-            inventory != null
-                ? inventory.maxSlots : 20,
+            inventory.maxSlots,
             player,
-            chest,
+            session,
             false
         );
 
-        if (GUI.Button(
+        string controls =
+            player.currentControlScheme == "Gamepad"
+                ? "[D-pad L/R] Select   [LB] Switch Panel\n" +
+                  "[Y] Transfer   [Menu] Close"
+                : "[Left Click] Transfer 1 item   [Esc] Close";
+
+        GUI.Label(
             new Rect(
-                width / 2f - 70,
-                height - 40,
-                140, 30),
-            "Close"))
-        {
-            closeQueue.Add(player);
-        }
+                pad,
+                height - footer,
+                width - pad * 2,
+                footer
+            ),
+            controls,
+            footerStyle
+        );
 
         GUI.EndGroup();
     }
@@ -258,99 +612,154 @@ public class ChestUI : MonoBehaviour
         PlayerInventory inventory,
         int maxSlots,
         PlayerInput player,
-        NetworkChest chest,
+        ChestSession session,
         bool taking)
     {
-        GUI.BeginGroup(area);
+        maxSlots = Mathf.Max(1, maxSlots);
 
-        int columns = 4;
-
-        int rows = Mathf.Max(
-            1,
-            Mathf.CeilToInt(maxSlots / 4f)
-        );
+        int rows = Mathf.CeilToInt(
+            maxSlots / (float)Columns);
 
         float gap = 4f;
 
-        float size = Mathf.Min(
-            (area.width - gap * 3f) / columns,
-            (area.height - gap * (rows - 1)) / rows
+        float slotWidth = Mathf.Min(
+            (area.width - gap * (Columns - 1))
+                / Columns,
+
+            ((area.height - gap * (rows - 1))
+                / rows) * 1.25f
         );
 
-        if (size <= 0f)
-        {
-            GUI.EndGroup();
+        float slotHeight = slotWidth / 1.25f;
+
+        if (slotWidth <= 4 ||
+            slotHeight <= 4)
             return;
-        }
 
-        GUIStyle style =
-            new GUIStyle(GUI.skin.button);
+        float gridWidth =
+            Columns * slotWidth +
+            gap * (Columns - 1);
 
-        style.wordWrap = true;
-        style.fontSize = 11;
+        float gridHeight =
+            rows * slotHeight +
+            gap * (rows - 1);
+
+        float startX =
+            area.x + (area.width - gridWidth) / 2f;
+
+        float startY =
+            area.y + (area.height - gridHeight) / 2f;
+
+        bool mouseAllowed = CanUseMouse(player);
 
         for (int i = 0; i < maxSlots; i++)
         {
-            int column = i % columns;
-            int row = i / columns;
+            int column = i % Columns;
+            int row = i / Columns;
 
             Rect slot = new Rect(
-                column * (size + gap),
-                row * (size + gap),
-                size,
-                size
+                startX + column * (slotWidth + gap),
+                startY + row * (slotHeight + gap),
+                slotWidth,
+                slotHeight
             );
 
-            if (inventory == null ||
-                i >= inventory.Items.Count)
+            bool selected =
+                session.taking == taking &&
+                session.Selected == i;
+
+            bool occupied =
+                inventory != null &&
+                i < inventory.Items.Count &&
+                inventory.Items[i] != null &&
+                inventory.Items[i].item != null &&
+                inventory.Items[i].quantity > 0;
+
+            float border = selected ? 2f : 1f;
+
+            DrawRectangle(
+                slot,
+                selected
+                    ? accentColor
+                    : borderColor
+            );
+
+            DrawRectangle(
+                new Rect(
+                    slot.x + border,
+                    slot.y + border,
+                    slot.width - border * 2,
+                    slot.height - border * 2
+                ),
+                selected
+                    ? selectedColor
+                    : occupied
+                        ? filledColor
+                        : emptyColor
+            );
+
+            Event currentEvent = Event.current;
+
+            if (mouseAllowed &&
+                currentEvent.type == EventType.MouseDown &&
+                currentEvent.button == 0 &&
+                slot.Contains(currentEvent.mousePosition))
             {
-                GUI.Box(slot, "");
+                session.taking = taking;
+                session.Selected = i;
+
+                currentEvent.Use();
+
+                TransferSelected(
+                    player,
+                    session
+                );
+
+                return;
+            }
+
+            if (!occupied)
                 continue;
-            }
 
-            var entry = inventory.Items[i];
+            var item = inventory.Items[i];
 
-            if (entry == null ||
-                entry.item == null ||
-                entry.stackID == 0 ||
-                entry.quantity <= 0)
-            {
-                GUI.Box(slot, "");
-                continue;
-            }
+            itemStyle.fontSize = Mathf.Clamp(
+                Mathf.RoundToInt(slot.width * 0.16f),
+                8, 13
+            );
 
-            string label =
-                entry.item.itemName +
-                "\nx" + entry.quantity;
+            quantityStyle.fontSize =
+                itemStyle.fontSize;
 
-            if (GUI.Button(slot, label, style))
-            {
-                ulong selectedStackID = entry.stackID;
-                ItemData selectedItem = entry.item;
+            float quantityHeight = Mathf.Min(
+                19f,
+                slot.height * 0.30f
+            );
 
-                if (taking)
-                {
-                    chest.TakeItem(
-                        player,
-                        selectedStackID,
-                        selectedItem,
-                        1
-                    );
-                }
-                else
-                {
-                    chest.DepositItem(
-                        player,
-                        selectedStackID,
-                        selectedItem,
-                        1
-                    );
-                }
+            GUI.Label(
+                new Rect(
+                    slot.x + 3,
+                    slot.y + 3,
+                    slot.width - 6,
+                    Mathf.Max(
+                        0,
+                        slot.height - quantityHeight - 5
+                    )
+                ),
+                item.item.itemName,
+                itemStyle
+            );
 
-                break;
-            }
+            GUI.Label(
+                new Rect(
+                    slot.x + 2,
+                    slot.yMax - quantityHeight,
+                    slot.width - 6,
+                    quantityHeight
+                ),
+                $"x{item.quantity}",
+                quantityStyle
+            );
         }
-
-        GUI.EndGroup();
     }
 }
