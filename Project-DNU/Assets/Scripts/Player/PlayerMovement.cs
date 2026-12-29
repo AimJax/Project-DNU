@@ -885,6 +885,9 @@ public class PlayerMovement : MonoBehaviour
 
         Vector3 attackStep = combat != null && wasGrounded && !recovering
             ? combat.ConsumeAttackDisplacement(deltaTime) : Vector3.zero;
+        // NetworkTransform moves remote capsules outside the physics step.
+        // Refresh their poses before sweeping local locomotion and combat motion.
+        Physics.SyncTransforms();
         CollisionFlags collisions =
             controller.Move(velocity * deltaTime + attackStep);
 
