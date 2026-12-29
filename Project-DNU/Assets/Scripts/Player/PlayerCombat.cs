@@ -1307,19 +1307,29 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
     }
 
-    // An attack started from guard must finish its damaging frames, not its
-    // entire animation. In Update, the blade sample is from the preceding
-    // LateUpdate; let that sweep reach the end of the hit window before
-    // changing phase and resetting its history.
+    // An attack started from guard must finish its damaging frames and
+    // enough follow-through to return naturally, without the full recovery.
+    // The blade sample from the preceding LateUpdate must reach the end of
+    // the hit window before changing phase and resetting its history.
     private bool CanRestoreHeldGuardAfterAttack()
     {
         // A deliberate buffered follow-up keeps the normal authored combo link.
         // Return to guard early only when no follow-up has been requested.
         if (!guardHeld || !attackOverridesGuard || queuedAttack != 0 || HitstopActive || !CanStart())
             return false;
+        // Light 1 and 2 have authored follow-through plus separate recovery
+        // clips. Let the swing finish and play the first six recovery frames.
+        if (Current == Phase.Light || Current == Phase.Light2)
+            return false;
         if (Current == Phase.Recovery || Current == Phase.Recovery2)
-            return true;
-        if (!GetHitWindow(out _, out float end, out _) || PhaseFrame < end)
+            return PhaseFrame >= 6f;
+
+        // Light 3 contains its own recovery. Use its existing cancel point.
+        // Heavy attacks retain their previous post-hit-window guard timing.
+        if (!GetHitWindow(out _, out float end, out _))
+            return false;
+        float returnFrame = Current == Phase.Light3 ? 26f : end;
+        if (PhaseFrame < returnFrame)
             return false;
         if (previousBladeValid && previousBladePhase == (int)Current && previousBladeFrame < end)
             return false;
