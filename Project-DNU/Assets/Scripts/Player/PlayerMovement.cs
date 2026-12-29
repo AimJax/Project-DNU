@@ -66,7 +66,13 @@ public class PlayerMovement : MonoBehaviour
     public float CrouchHeight => crouchHeight;
     public float HardLandingThreshold => hardLandingThreshold;
 
-    public float CombatMoveSpeed => Mathf.Max(0.1f, combatMoveSpeed);
+    public float CombatMoveSpeed => Mathf.Max(0.1f, combatMoveSpeed * 0.7f);
+    public static float CombatDirectionalScale(Vector2 direction)
+    {
+        if (direction.sqrMagnitude < 0.0001f) return 1f;
+        direction.Normalize();
+        return Mathf.Lerp(0.9f, direction.y < 0f ? 0.85f : 1f, Mathf.Abs(direction.y));
+    }
     public Vector3 HorizontalVelocity { get; private set; }
     public bool CombatMovementActive { get; private set; }
 
@@ -651,7 +657,7 @@ public class PlayerMovement : MonoBehaviour
             speed = crouchSpeed;
 
         if (CombatMovementActive)
-            speed = CombatMoveSpeed;
+            speed = CombatMoveSpeed * CombatDirectionalScale(input);
 
         Vector3 facing = CombatMovementActive ? forward : direction;
 
@@ -753,7 +759,7 @@ public class PlayerMovement : MonoBehaviour
                 {
                     stopStartSpeed = locomotionSpeed;
                     stopElapsed = 0f;
-                    stopDuration = Mathf.Max(0.01f, CombatMovementActive ? combatStopTime :
+                    stopDuration = Mathf.Max(0.01f, CombatMovementActive ? combatStopTime * (0.14f / 0.22f) :
                         locomotionSpeed > runSpeed + 0.01f ? sprintStopTime :
                         locomotionSpeed > walkSpeed + 0.01f ? jogStopTime : walkStopTime);
                 }

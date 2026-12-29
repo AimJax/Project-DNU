@@ -275,8 +275,9 @@ public class PlayerAnimation : NetworkBehaviour
                 movement.HorizontalSpeed > idleThreshold)
             {
                 Vector3 local = transform.InverseTransformDirection(movement.HorizontalVelocity);
-                blend = Vector2.ClampMagnitude(new Vector2(local.x, local.z) /
-                    movement.CombatMoveSpeed, 1f);
+                Vector2 planar = new Vector2(local.x, local.z);
+                blend = Vector2.ClampMagnitude(planar /
+                    (movement.CombatMoveSpeed * PlayerMovement.CombatDirectionalScale(planar)), 1f);
             }
             if (IsSpawned && IsOwner)
             {
