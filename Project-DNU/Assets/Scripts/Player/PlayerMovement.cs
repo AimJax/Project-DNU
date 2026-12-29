@@ -422,7 +422,8 @@ public class PlayerMovement : MonoBehaviour
         {
             RaycastHit hit = groundHits[i];
 
-            if (IsIgnoredCollider(hit.collider))
+            if (IsIgnoredCollider(hit.collider) ||
+                hit.collider.GetComponentInParent<PlayerOwnership>() != null)
                 continue;
 
             if (hit.normal.y < minimumNormalY)
@@ -579,6 +580,10 @@ public class PlayerMovement : MonoBehaviour
 
         if (deltaTime <= 0f)
             return;
+
+        // NetworkTransform moves remote bodies outside CharacterController.Move.
+        // Synchronize their physics poses before local movement and queries.
+        Physics.SyncTransforms();
 
         hardLandingRecoveryRemaining = Mathf.Max(
             0f,

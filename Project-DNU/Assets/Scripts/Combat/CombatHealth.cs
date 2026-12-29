@@ -124,7 +124,7 @@ public sealed class CombatHealth : NetworkBehaviour
         CombatReaction reaction;
         if (IsDead) reaction = fromBack ? CombatReaction.DeathFront : CombatReaction.DeathBack;
         else if (blocked) return;
-        else if (baseDamage >= 40f && wasBroken) reaction = fromBack ? CombatReaction.KnockdownFront : CombatReaction.KnockdownBack;
+        else if (baseDamage >= 40f && (wasBroken || IsPostureBroken)) reaction = fromBack ? CombatReaction.KnockdownFront : CombatReaction.KnockdownBack;
         else if (IsPostureBroken) return; // The guard-break animation has priority.
         else if (baseDamage >= 40f) reaction = CombatReaction.HeavyStagger;
         else if (Mathf.Abs(local.x) > Mathf.Abs(local.z))

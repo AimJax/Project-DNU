@@ -38,6 +38,7 @@ public class PlayerOwnership : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         SetLocalControl(false);
+        if (characterController != null) characterController.enabled = false;
     }
 
     public override void OnGainedOwnership()
@@ -88,7 +89,8 @@ public class PlayerOwnership : NetworkBehaviour
             playerMovement.enabled = local;
 
         if (characterController != null)
-            characterController.enabled = local;
+            // Remote replicas remain solid; only the owner runs movement.
+            characterController.enabled = local || IsSpawned;
 
         if (playerCamera != null)
             playerCamera.enabled = local;
