@@ -5,6 +5,11 @@ public enum CombatDefenseResult : byte { None, Block, Parry, Dodge }
 
 public static class CombatDamageResolver
 {
+    // Pressure uses the attack's configured base damage, not body multipliers.
+    private const float HitPressureScale = 1.25f;
+    private const float BlockPressureScale = 1.5f;
+    private const float ParryPressureScale = 1.5f;
+
     public static bool TryResolveHit(CombatHurtbox hurtbox, Transform attackerRoot,
         float baseDamage, out float appliedDamage) =>
         ResolveHit(hurtbox, attackerRoot, baseDamage, false, out appliedDamage, out _);
@@ -33,23 +38,36 @@ public static class CombatDamageResolver
         if (float.IsNaN(regionalDamage) || float.IsInfinity(regionalDamage) ||
             regionalDamage <= 0f) return false;
 
+        bool wasBroken = targetHealth.IsPostureBroken;
         if (melee)
         {
+            CombatHealth attackerHealth = attackerRoot != null ? attackerRoot.GetComponent<CombatHealth>() : null;
+            if (attackerHealth != null && (attackerHealth.IsDead || attackerHealth.IsPostureBroken)) return false;
             PlayerCombat defender = targetRoot.GetComponent<PlayerCombat>();
             if (defender != null)
             {
                 defense = defender.ResolveIncomingMelee(attackerRoot, baseDamage);
-                if (defense == CombatDefenseResult.Parry || defense == CombatDefenseResult.Dodge) return true;
+                if (defense == CombatDefenseResult.Dodge) return true;
+                if (defense == CombatDefenseResult.Parry)
+                {
+                    if (attackerHealth != null) attackerHealth.AddPosturePressure(baseDamage * ParryPressureScale);
+                    return true;
+                }
                 if (defense == CombatDefenseResult.Block)
                 {
+                    targetHealth.AddPosturePressure(baseDamage * BlockPressureScale);
                     regionalDamage *= defender.BlockDamageMultiplier;
                     if (regionalDamage <= 0.00001f) return true;
                 }
             }
         }
+        // The strike that breaks posture is not itself a vulnerability bonus.
+        if (melee && wasBroken) regionalDamage *= targetHealth.PostureVulnerabilityMultiplier;
         float previousHealth = targetHealth.CurrentHealth;
         if (!targetHealth.TryApplyDamage(regionalDamage)) return false;
         appliedDamage = previousHealth - targetHealth.CurrentHealth;
+        if (melee && appliedDamage > 0f && defense == CombatDefenseResult.None && !wasBroken)
+            targetHealth.AddPosturePressure(baseDamage * HitPressureScale);
         return appliedDamage > 0f;
     }
 }

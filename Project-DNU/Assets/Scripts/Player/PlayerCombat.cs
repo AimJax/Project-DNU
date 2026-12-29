@@ -16,7 +16,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         Parry, BlockEnter, BlockIdle, BlockExit, BlockReaction, ParryReaction,
         DodgeForward, DodgeForwardRight, DodgeRight, DodgeBackwardRight, DodgeBackward, DodgeBackwardLeft, DodgeLeft, DodgeForwardLeft,
         DodgeRollForward, DodgeRollForwardRight, DodgeRollRight, DodgeRollBackwardRight, DodgeRollBackward, DodgeRollBackwardLeft, DodgeRollLeft, DodgeRollForwardLeft,
-        GuardQuickDraw
+        GuardQuickDraw, GuardBreak, GuardBreakUnarmed
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -149,6 +149,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     public bool IsDodging => IsDodgePhase(Current);
     private bool IsDodgeRoll => Current >= Phase.DodgeRollForward && IsDodging;
     public bool DodgeInvulnerable => (Offline || (IsSpawned && IsServer)) && IsDodging &&
+        (health == null || !health.IsPostureBroken) &&
         (IsDodgeRoll ? PhaseFrame >= 5f && PhaseFrame < 18f : PhaseFrame >= 3f && PhaseFrame < 11f);
     private Vector3 DodgeWorldDirection => IsSpawned ? networkDodgeDirection.Value : offlineDodgeDirection;
     private static float DodgeDuration(Phase phase)
@@ -202,7 +203,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     public CombatDefenseResult ResolveIncomingMelee(Transform attackerRoot, float incomingDamage)
     {
         if (!(Offline || (IsSpawned && IsServer)) || attackerRoot == null ||
-            health == null || health.IsDead || !WeaponDrawn) return CombatDefenseResult.None;
+            health == null || health.IsDead || health.IsPostureBroken || !WeaponDrawn) return CombatDefenseResult.None;
         if (DodgeInvulnerable) return CombatDefenseResult.Dodge;
         Vector3 toward = attackerRoot.position - transform.position;
         toward.y = 0f;
@@ -224,10 +225,10 @@ public sealed class PlayerCombat : NetworkBehaviour
             float cost = Mathf.Clamp(incomingDamage * blockStaminaDamageScale, 6f, 30f);
             if (!TrySpendStamina(cost))
             {
-                // Guard break is a separate upcoming mechanic. For now an
-                // unaffordable impact exhausts stamina and deals normal damage.
+                // An unaffordable block fails completely and breaks guard.
                 SetStamina(0f);
                 staminaRegenAt = CombatClock + staminaRegenDelay;
+                health.ForcePostureBreak();
                 return CombatDefenseResult.None;
             }
             SetPhase(Phase.BlockReaction);
@@ -425,7 +426,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     private float turnElapsed, turnStartYaw, turnYawDelta;
     private bool turnLockedFacing, presentedLockStance;
     private bool LockedCombatStance => presentation != null && presentation.LockedCombatStance;
-    private bool CanTurn => (Current == Phase.Ready || Current == Phase.Relaxed) && (health == null || !health.IsDead);
+    private bool CanTurn => (Current == Phase.Ready || Current == Phase.Relaxed) &&
+        (health == null || (!health.IsDead && !health.IsPostureBroken));
     private int TurnCode => IsSpawned && !IsOwner ? networkTurn.Value : localTurn;
     private void SetTurn(int code)
     {
@@ -580,8 +582,10 @@ public sealed class PlayerCombat : NetworkBehaviour
     private static readonly int QuickState = Animator.StringToHash("Base Layer.ShortswordHandling.QuickDraw");
     private static readonly int StowState = Animator.StringToHash("Weapon Handling.StowWeapon");
 
+    private bool IsGuardBrokenPhase => Current == Phase.GuardBreak || Current == Phase.GuardBreakUnarmed;
     public bool WeaponDrawn => Current != Phase.Stowed && Current != Phase.Drawing &&
-        Current != Phase.QuickLight && Current != Phase.QuickHeavy && Current != Phase.GuardQuickDraw;
+        Current != Phase.QuickLight && Current != Phase.QuickHeavy && Current != Phase.GuardQuickDraw &&
+        Current != Phase.GuardBreakUnarmed;
     public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat &&
         Current != Phase.Parry && Current != Phase.BlockEnter && Current != Phase.BlockIdle && Current != Phase.BlockExit;
     public float AttackTurnSpeed
@@ -625,7 +629,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed && Current != Phase.Ready;
     public bool InCombat => Current == Phase.Ready || Current == Phase.Light || (Current == Phase.Heavy || Current == Phase.HeavyRepeat) ||
         Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3 ||
-        IsDefense(Current) || IsDodging;
+        IsDefense(Current) || IsDodging || Current == Phase.GuardBreak;
 
     private void Awake()
     {
@@ -755,7 +759,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         bool inHand;
         switch (Current)
         {
-            case Phase.Stowed: inHand = false; break;
+            case Phase.Stowed:
+            case Phase.GuardBreakUnarmed: inHand = false; break;
             case Phase.Drawing: inHand = ReachedTransfer(DrawState, 10f / 24f); break;
             case Phase.QuickLight:
             case Phase.GuardQuickDraw:
@@ -854,7 +859,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         animationStrikeActive = false;
         if (CombinedImpactRate < 0.1f) return;
-        if (!bladeReady || !inHand || (health != null && health.IsDead) ||
+        if (!bladeReady || !inHand || (health != null && (health.IsDead || health.IsPostureBroken)) ||
             !GetHitWindow(out float start, out float end, out float damage))
         {
             previousBladeValid = false;
@@ -997,6 +1002,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         foreach (var entry in sampleTargets)
         {
+            if (health != null && health.IsPostureBroken) break;
             if (CombatDamageResolver.TryResolveMeleeHit(entry.Value, transform, damage,
                 out float applied, out CombatDefenseResult defense))
             {
@@ -1095,6 +1101,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         Rect viewport = cam.pixelRect;
         GUI.BeginGroup(new Rect(viewport.x, Screen.height - viewport.yMax, viewport.width, viewport.height));
         DrawStaminaMeter(viewport);
+        DrawPostureMeter(viewport);
         if ((!Application.isEditor && !Debug.isDebugBuild) || !diagnosticsVisible)
         {
             GUI.EndGroup();
@@ -1159,7 +1166,13 @@ public sealed class PlayerCombat : NetworkBehaviour
             GUI.DrawTexture(new Rect(screen.x - 60, y, 120, 7), Texture2D.whiteTexture);
             GUI.color = Color.green;
             GUI.DrawTexture(new Rect(screen.x - 60, y, 120 * target.NormalizedHealth, 7), Texture2D.whiteTexture);
+            GUI.color = new Color(0.15f, 0.13f, 0.10f, 0.9f);
+            GUI.DrawTexture(new Rect(screen.x - 60, y + 10, 120, 6), Texture2D.whiteTexture);
+            GUI.color = target.IsPostureBroken ? new Color(1f, 0.35f, 0.12f) : new Color(0.9f, 0.64f, 0.18f);
+            GUI.DrawTexture(new Rect(screen.x - 60, y + 10, 120 * target.NormalizedPosture, 6), Texture2D.whiteTexture);
             GUI.color = old;
+            if (target.IsPostureBroken)
+                GUI.Box(new Rect(screen.x - 65, y + 19, 130, 22), "POSTURE BROKEN");
         }
         float age = Time.unscaledTime - diagnosticDamageTime;
         if (diagnosticDamage > 0 && age < 1.2f)
@@ -1184,6 +1197,24 @@ public sealed class PlayerCombat : NetworkBehaviour
         GUI.DrawTexture(new Rect(left, top + 20f, width * NormalizedStamina, 9f), Texture2D.whiteTexture);
         GUI.color = Color.white;
         GUI.Label(new Rect(left, top, width, 20f), $"Stamina {CurrentStamina:F0} / {MaxStamina:F0}");
+        GUI.color = oldColor;
+    }
+
+    private void DrawPostureMeter(Rect viewport)
+    {
+        if (health == null || viewport.height < 84f) return;
+        float width = Mathf.Min(220f, viewport.width - 24f);
+        if (width <= 0f) return;
+        float left = (viewport.width - width) * 0.5f;
+        float top = viewport.height - 76f;
+        Color oldColor = GUI.color;
+        GUI.color = new Color(0.15f, 0.13f, 0.10f, 0.9f);
+        GUI.DrawTexture(new Rect(left, top + 20f, width, 9f), Texture2D.whiteTexture);
+        GUI.color = health.IsPostureBroken ? new Color(1f, 0.35f, 0.12f) : new Color(0.9f, 0.64f, 0.18f);
+        GUI.DrawTexture(new Rect(left, top + 20f, width * health.NormalizedPosture, 9f), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+        GUI.Label(new Rect(left, top, width, 20f), health.IsPostureBroken ? "POSTURE BROKEN" :
+            $"Posture {health.PosturePressure:F0} / {health.MaxPosture:F0}");
         GUI.color = oldColor;
     }
 
@@ -1228,7 +1259,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private bool CanStart()
     {
-        if (health != null && health.IsDead)
+        if (IsGuardBrokenPhase || (health != null && (health.IsDead || health.IsPostureBroken)))
             return false;
         if (IsSpawned && !IsOwner)
             return presentation != null && presentation.CanStartRemoteCombat;
@@ -1425,6 +1456,13 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         if (action == 3 || action == 5)
         {
+            // Preserve held-block intent during a break, but do not activate it
+            // until the vulnerability window has ended.
+            if (action == 5 && (IsGuardBrokenPhase || (health != null && health.IsPostureBroken)))
+            {
+                guardHeld = true;
+                return;
+            }
             if (!CanStart()) return;
             if (action == 5)
             {
@@ -1538,7 +1576,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void SetPhase(Phase phase)
     {
         guardComboUntil = 0;
-        if (phase == Phase.Ready || phase == Phase.Relaxed || phase == Phase.Stowed || IsDefense(phase) || IsDodgePhase(phase))
+        if (phase == Phase.Ready || phase == Phase.Relaxed || phase == Phase.Stowed || IsDefense(phase) || IsDodgePhase(phase) ||
+            phase == Phase.GuardBreak || phase == Phase.GuardBreakUnarmed)
             attackOverridesGuard = false;
         ResetBladeSweep();
         hitstopIssued = false;
@@ -1576,6 +1615,8 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.BlockExit: remaining = 0.233f; break;
             case Phase.BlockReaction: remaining = 0.433f; break;
             case Phase.ParryReaction: remaining = 0.4f; break;
+            case Phase.GuardBreak: remaining = 34f / 30f; break;
+            case Phase.GuardBreakUnarmed: remaining = 31f / 30f; break;
             default: remaining = 0f; break;
         }
         phaseDuration = remaining;
@@ -1589,6 +1630,28 @@ public sealed class PlayerCombat : NetworkBehaviour
             pendingParryUntil = 0;
             bufferedDodge = 0;
             SetPhase(Phase.Stowed);
+            return;
+        }
+        if (health != null && health.IsPostureBroken && !IsGuardBrokenPhase)
+        {
+            // Defer the phase switch until Update so a hit resolver never
+            // clears blade sweep history while it is enumerating the swing.
+            bool inHand = sword != null && handSocket != null ? sword.parent == handSocket : WeaponDrawn;
+            pendingParryUntil = 0;
+            bufferedDodge = 0;
+            CancelTurn();
+            SetPhase(inHand ? Phase.GuardBreak : Phase.GuardBreakUnarmed);
+            return;
+        }
+        if (IsGuardBrokenPhase)
+        {
+            remaining -= Time.deltaTime * CombinedImpactRate;
+            if (remaining <= 0f)
+            {
+                bool armed = Current == Phase.GuardBreak;
+                if (health != null) health.CompletePostureBreak();
+                SetPhase(armed ? (guardHeld ? Phase.BlockEnter : Phase.Ready) : Phase.Stowed);
+            }
             return;
         }
         if (bufferedDodge != 0)
@@ -1826,6 +1889,22 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (animator.HasState(0, dodgeState))
                 animator.CrossFadeInFixedTime(dodgeState, dodgeEntryBlend, 0, 0f);
             else Debug.LogError("[Combat] Missing dodge Animator state: " + Current, this);
+            return;
+        }
+        if (IsGuardBrokenPhase)
+        {
+            expectedAttackState = 0;
+            if (handlingLayer >= 0)
+            {
+                handlingWeight = 0f;
+                FadeHandling(0f, 0.001f);
+                animator.SetLayerWeight(handlingLayer, 0f);
+            }
+            int breakState = Animator.StringToHash(Current == Phase.GuardBreak ?
+                "Base Layer.GuardBreak" : "Base Layer.HeavyStagger");
+            if (animator.HasState(0, breakState))
+                animator.CrossFadeInFixedTime(breakState, 0.10f, 0, 0f);
+            else Debug.LogError("[Combat] Missing posture break Animator state.", this);
             return;
         }
         if (IsDefense(Current) && handlingLayer >= 0)

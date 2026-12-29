@@ -17,6 +17,97 @@ public sealed class CombatHealth : NetworkBehaviour
             NetworkVariableWritePermission.Server);
 
     private float offlineHealth;
+
+    [Header("Posture")]
+    [SerializeField, Min(1f)] private float maxPosture = 100f;
+    [SerializeField, Min(0f)] private float postureRecoveryPerSecond = 18f;
+    [SerializeField, Min(0f)] private float postureRecoveryDelay = 1.5f;
+    [SerializeField, Min(1f)] private float postureVulnerabilityMultiplier = 1.25f;
+    [SerializeField, Min(0.1f)] private float dummyBreakSeconds = 31f / 30f;
+    private readonly NetworkVariable<float> networkPosturePressure = new NetworkVariable<float>(
+        0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<bool> networkPostureBroken = new NetworkVariable<bool>(
+        false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private float offlinePosturePressure, dummyBreakRemaining;
+    private bool offlinePostureBroken, presentedDummyBreak;
+    private double postureRecoveryAt;
+    public float MaxPosture => Mathf.Max(1f, maxPosture);
+    public float PosturePressure => IsSpawned ? networkPosturePressure.Value : offlinePosturePressure;
+    public float NormalizedPosture => Mathf.Clamp01(PosturePressure / MaxPosture);
+    public bool IsPostureBroken => !IsDead && (IsSpawned ? networkPostureBroken.Value : offlinePostureBroken);
+    public float PostureVulnerabilityMultiplier => Mathf.Max(1f, postureVulnerabilityMultiplier);
+
+    private void SetPosturePressure(float pressure)
+    {
+        pressure = Mathf.Clamp(pressure, 0f, MaxPosture);
+        if (IsSpawned) networkPosturePressure.Value = pressure;
+        else offlinePosturePressure = pressure;
+    }
+
+    private void SetPostureBroken(bool broken)
+    {
+        if (IsSpawned) networkPostureBroken.Value = broken;
+        else offlinePostureBroken = broken;
+    }
+
+    public void AddPosturePressure(float amount)
+    {
+        if (!CanModifyHealth() || IsDead || IsPostureBroken ||
+            float.IsNaN(amount) || float.IsInfinity(amount) || amount <= 0f) return;
+        SetPosturePressure(PosturePressure + amount);
+        postureRecoveryAt = ImpactClock + postureRecoveryDelay;
+        if (PosturePressure >= MaxPosture) ForcePostureBreak();
+    }
+
+    public void ForcePostureBreak()
+    {
+        if (!CanModifyHealth() || IsDead || IsPostureBroken) return;
+        SetPosturePressure(MaxPosture);
+        SetPostureBroken(true);
+        dummyBreakRemaining = dummyBreakSeconds;
+    }
+
+    public void CompletePostureBreak()
+    {
+        if (!CanModifyHealth() || !IsPostureBroken) return;
+        ResetPosture();
+        postureRecoveryAt = ImpactClock + postureRecoveryDelay;
+    }
+
+    private void ResetPosture()
+    {
+        SetPosturePressure(0f);
+        SetPostureBroken(false);
+        dummyBreakRemaining = 0f;
+        postureRecoveryAt = 0;
+    }
+
+    private void UpdatePosture()
+    {
+        if (!CanModifyHealth() || IsDead) return;
+        if (IsPostureBroken)
+        {
+            // PlayerCombat owns its authored break phase and releases posture
+            // when it ends. Non-player health components use a timed break.
+            if (impactCombat == null)
+            {
+                dummyBreakRemaining -= Time.deltaTime * ReceivedImpactRate;
+                if (dummyBreakRemaining <= 0f) CompletePostureBreak();
+            }
+            return;
+        }
+        if (PosturePressure > 0f && ImpactClock >= postureRecoveryAt)
+            SetPosturePressure(PosturePressure - postureRecoveryPerSecond * Time.deltaTime);
+    }
+
+    private void PresentDummyPosture()
+    {
+        if (!trainingDummy || impactAnimator == null || presentedDummyBreak == IsPostureBroken) return;
+        presentedDummyBreak = IsPostureBroken;
+        int state = Animator.StringToHash(presentedDummyBreak ? "Base Layer.HeavyStagger" : "Base Layer.Idle");
+        if (impactAnimator.HasState(0, state))
+            impactAnimator.CrossFadeInFixedTime(state, 0.10f, 0, 0f);
+    }
     [SerializeField, Min(0f)] private float trainingRegenerationPerSecond = 5f;
     private float trainingRegenClock;
     private bool trainingDummy;
@@ -90,6 +181,8 @@ public sealed class CombatHealth : NetworkBehaviour
     {
         RestoreRecoil();
         if (impactAnimator != null && impactCombat == null) impactAnimator.speed = ReceivedImpactRate;
+        UpdatePosture();
+        PresentDummyPosture();
         if (!trainingDummy || trainingRegenerationPerSecond <= 0f || !CanModifyHealth()) return;
         if (CurrentHealth >= MaxHealth) { trainingRegenClock = 0f; return; }
         trainingRegenClock += Time.deltaTime;
@@ -127,7 +220,10 @@ public sealed class CombatHealth : NetworkBehaviour
         base.OnNetworkSpawn();
 
         if (IsServer)
+        {
             networkHealth.Value = maxHealth;
+            ResetPosture();
+        }
 
         networkHealth.OnValueChanged += OnHealthChanged;
 
@@ -137,6 +233,10 @@ public sealed class CombatHealth : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         networkHealth.OnValueChanged -= OnHealthChanged;
+        offlinePosturePressure = 0f;
+        offlinePostureBroken = presentedDummyBreak = false;
+        dummyBreakRemaining = 0f;
+        postureRecoveryAt = 0;
 
         base.OnNetworkDespawn();
     }
@@ -223,6 +323,7 @@ public sealed class CombatHealth : NetworkBehaviour
     {
         float clampedHealth =
             Mathf.Clamp(value, 0f, MaxHealth);
+        if (clampedHealth <= 0f) ResetPosture();
 
         if (IsSpawned)
         {
