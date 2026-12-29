@@ -1095,7 +1095,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             {
                 draw |= pad.dpad.up.isPressed;
                 attack |= pad.rightTrigger.isPressed;
-                guard |= pad.leftTrigger.isPressed;
+                guard |= pad.rightShoulder.isPressed;
             }
         }
 
