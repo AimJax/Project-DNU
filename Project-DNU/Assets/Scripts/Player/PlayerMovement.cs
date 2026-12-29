@@ -236,7 +236,7 @@ public class PlayerMovement : MonoBehaviour
 
     private void OnDisable()
     {
-        if (combat != null) combat.CancelTurn();
+        if (combat != null) { combat.CancelTurn(); combat.ReportSprintIntent(false); }
         attackLookTracking = false;
         attackLookVelocity = 0f;
         ResetLocomotionResponse();
@@ -564,7 +564,7 @@ public class PlayerMovement : MonoBehaviour
             moveAction == null ||
             !controller.enabled)
         {
-            if (combat != null) combat.CancelTurn();
+            if (combat != null) { combat.CancelTurn(); combat.ReportSprintIntent(false); }
             attackLookTracking = false;
             attackLookVelocity = 0f;
             ResetLocomotionResponse();
@@ -663,6 +663,14 @@ public class PlayerMovement : MonoBehaviour
         {
             sprinting = false;
             gamepadSprinting = false;
+        }
+
+        if (combat != null)
+        {
+            if (!combat.CanSprintWithStamina)
+                sprinting = false;
+            combat.ReportSprintIntent(sprinting && !movementLocked && fullyStanding &&
+                wasGrounded && input.sqrMagnitude > 0.01f);
         }
 
         Vector3 forward = cameraTransform.forward;

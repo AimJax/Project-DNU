@@ -38,7 +38,7 @@ public static class CombatDamageResolver
             PlayerCombat defender = targetRoot.GetComponent<PlayerCombat>();
             if (defender != null)
             {
-                defense = defender.ResolveIncomingMelee(attackerRoot);
+                defense = defender.ResolveIncomingMelee(attackerRoot, baseDamage);
                 if (defense == CombatDefenseResult.Parry || defense == CombatDefenseResult.Dodge) return true;
                 if (defense == CombatDefenseResult.Block)
                 {

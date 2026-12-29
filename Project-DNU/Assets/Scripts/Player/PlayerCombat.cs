@@ -25,6 +25,92 @@ public sealed class PlayerCombat : NetworkBehaviour
     private Phase offlinePhase;
     private Phase Current => IsSpawned ? (Phase)networkPhase.Value : offlinePhase;
     [SerializeField, Min(1f)] private float combatReadyTimeoutSeconds = 5f;
+    [Header("Stamina")]
+    [SerializeField, Min(1f)] private float maxStamina = 100f;
+    [SerializeField, Min(0f)] private float staminaRegenPerSecond = 20f;
+    [SerializeField, Min(0f)] private float staminaRegenDelay = 0.8f;
+    [SerializeField, Min(0f)] private float sprintStaminaPerSecond = 12f;
+    [SerializeField, Min(0f)] private float lightStaminaCost = 8f;
+    [SerializeField, Min(0f)] private float finalLightStaminaCost = 12f;
+    [SerializeField, Min(0f)] private float heavyStaminaCost = 25f;
+    [SerializeField, Min(0f)] private float quickstepStaminaCost = 12f;
+    [SerializeField, Min(0f)] private float rollStaminaCost = 20f;
+    [SerializeField, Min(0f)] private float parryStaminaCost = 5f;
+    [SerializeField, Min(0f)] private float blockStaminaDamageScale = 0.35f;
+    [SerializeField, Min(0f)] private float sprintResumeStamina = 15f;
+    private readonly NetworkVariable<float> networkStamina = new NetworkVariable<float>(
+        100f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<bool> networkSprintExhausted = new NetworkVariable<bool>(
+        false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    // Intent only: the owner never writes the stamina balance.
+    private readonly NetworkVariable<bool> networkSprintIntent = new NetworkVariable<bool>(
+        false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+    private float offlineStamina;
+    private bool offlineSprintExhausted, localSprintIntent;
+    private double staminaRegenAt;
+    public float MaxStamina => Mathf.Max(1f, maxStamina);
+    public float CurrentStamina => IsSpawned ? networkStamina.Value : offlineStamina;
+    public float NormalizedStamina => Mathf.Clamp01(CurrentStamina / MaxStamina);
+    private bool SprintExhausted => IsSpawned ? networkSprintExhausted.Value : offlineSprintExhausted;
+    public bool CanSprintWithStamina => (health == null || !health.IsDead) &&
+        !SprintExhausted && (sprintStaminaPerSecond <= 0f || CurrentStamina > 0f);
+
+    public void ReportSprintIntent(bool active)
+    {
+        if (!(Offline || (IsSpawned && IsOwner))) return;
+        localSprintIntent = active;
+        if (IsSpawned && networkSprintIntent.Value != active)
+            networkSprintIntent.Value = active;
+    }
+
+    private void SetStamina(float value)
+    {
+        value = Mathf.Clamp(value, 0f, MaxStamina);
+        if (IsSpawned) networkStamina.Value = value;
+        else offlineStamina = value;
+        bool exhausted = SprintExhausted;
+        if (value <= 0f) exhausted = true;
+        else if (value >= Mathf.Min(MaxStamina, Mathf.Max(1f, sprintResumeStamina))) exhausted = false;
+        if (IsSpawned) networkSprintExhausted.Value = exhausted;
+        else offlineSprintExhausted = exhausted;
+    }
+
+    private bool TrySpendStamina(float amount)
+    {
+        if (!(Offline || (IsSpawned && IsServer)) || CurrentStamina < amount)
+            return false;
+        if (amount <= 0f) return true;
+        SetStamina(CurrentStamina - amount);
+        staminaRegenAt = CombatClock + staminaRegenDelay;
+        return true;
+    }
+
+    private bool TryPayAttack(Phase next)
+    {
+        float cost = next == Phase.Heavy || next == Phase.HeavyRepeat || next == Phase.QuickHeavy
+            ? heavyStaminaCost : next == Phase.Light3 ? finalLightStaminaCost : lightStaminaCost;
+        return TrySpendStamina(cost);
+    }
+
+    private void UpdateStamina()
+    {
+        if (health != null && health.IsDead) return;
+        bool sprintIntent = IsSpawned && !IsOwner ? networkSprintIntent.Value : localSprintIntent;
+        bool sprinting = sprintIntent && !InCombat && !LockedCombatStance &&
+            !MovementCommitted && CanStart() && CanSprintWithStamina;
+        if (sprinting && sprintStaminaPerSecond > 0f)
+        {
+            SetStamina(CurrentStamina - sprintStaminaPerSecond * Time.deltaTime);
+            staminaRegenAt = CombatClock + staminaRegenDelay;
+            return;
+        }
+        // No regeneration during a committed swing, quickdraw or dodge.
+        if (IsStrikePhase || IsDodging || Current == Phase.QuickLight || Current == Phase.QuickHeavy)
+            return;
+        if (CombatClock >= staminaRegenAt && CurrentStamina < MaxStamina)
+            SetStamina(CurrentStamina + staminaRegenPerSecond * Time.deltaTime);
+    }
+
     [Header("Defense")]
     [SerializeField, Range(0.05f, 0.3f)] private float parryWindowSeconds = 0.167f;
     [SerializeField, Range(0.1f, 1f)] private float parryRearmSeconds = 0.35f;
@@ -113,7 +199,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
     }
     // This method is called only by the authoritative melee damage resolver.
-    public CombatDefenseResult ResolveIncomingMelee(Transform attackerRoot)
+    public CombatDefenseResult ResolveIncomingMelee(Transform attackerRoot, float incomingDamage)
     {
         if (!(Offline || (IsSpawned && IsServer)) || attackerRoot == null ||
             health == null || health.IsDead || !WeaponDrawn) return CombatDefenseResult.None;
@@ -127,6 +213,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             Mathf.Cos(defenseArcDegrees * 0.5f * Mathf.Deg2Rad)) return CombatDefenseResult.None;
         if (Current == Phase.Parry && remaining > 0f)
         {
+            if (!TrySpendStamina(parryStaminaCost)) return CombatDefenseResult.None;
             SetPhase(Phase.ParryReaction);
             EmitDefenseFeedback(true);
             return CombatDefenseResult.Parry;
@@ -134,6 +221,15 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (Current == Phase.BlockEnter || Current == Phase.BlockIdle ||
             (guardHeld && (Current == Phase.BlockReaction || Current == Phase.ParryReaction)))
         {
+            float cost = Mathf.Clamp(incomingDamage * blockStaminaDamageScale, 6f, 30f);
+            if (!TrySpendStamina(cost))
+            {
+                // Guard break is a separate upcoming mechanic. For now an
+                // unaffordable impact exhausts stamina and deals normal damage.
+                SetStamina(0f);
+                staminaRegenAt = CombatClock + staminaRegenDelay;
+                return CombatDefenseResult.None;
+            }
             SetPhase(Phase.BlockReaction);
             EmitDefenseFeedback(false);
             return CombatDefenseResult.Block;
@@ -533,6 +629,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void Awake()
     {
+        offlineStamina = MaxStamina;
         input = GetComponent<PlayerInput>();
         movement = GetComponent<PlayerMovement>();
         presentation = GetComponent<PlayerAnimation>();
@@ -566,9 +663,14 @@ public sealed class PlayerCombat : NetworkBehaviour
         inputReady = false;
         previousGuard = false;
         bufferedDodge = 0;
+        localSprintIntent = false;
+        if (IsOwner) networkSprintIntent.Value = false;
         if (IsServer)
         {
             networkDodgeDirection.Value = Vector3.zero;
+            networkSprintExhausted.Value = false;
+            SetStamina(MaxStamina);
+            staminaRegenAt = 0;
             guardHeld = false;
             nextParryAllowedAt = 0;
             if (animator != null) animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -579,6 +681,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         offlinePhase = Phase.Stowed;
+        offlineStamina = MaxStamina;
+        offlineSprintExhausted = localSprintIntent = false;
+        staminaRegenAt = 0;
         localTurn = presentedTurn = 0;
         presentedLockStance = false;
         presented = -1;
@@ -604,7 +709,10 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         attackPlaybackRate = CombinedImpactRate * StrikeRate(attackPresentationElapsed * 30f);
         if (Offline || (IsSpawned && IsServer))
+        {
+            UpdateStamina();
             AdvancePhase();
+        }
 
         if (Offline || (IsSpawned && IsOwner))
             ReadInput();
@@ -981,12 +1089,17 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void OnGUI()
     {
-        if ((!Application.isEditor && !Debug.isDebugBuild) || !(Offline || (IsSpawned && IsOwner))) return;
+        if (!(Offline || (IsSpawned && IsOwner))) return;
         Camera cam = input != null ? input.camera : null;
         if (cam == null || !cam.isActiveAndEnabled) return;
         Rect viewport = cam.pixelRect;
         GUI.BeginGroup(new Rect(viewport.x, Screen.height - viewport.yMax, viewport.width, viewport.height));
-        if (!diagnosticsVisible) { GUI.EndGroup(); return; }
+        DrawStaminaMeter(viewport);
+        if ((!Application.isEditor && !Debug.isDebugBuild) || !diagnosticsVisible)
+        {
+            GUI.EndGroup();
+            return;
+        }
         bool remote = IsSpawned && !IsServer;
         bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
         GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), 235), GUI.skin.box);
@@ -1055,6 +1168,23 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (screen.z > 0) GUI.Label(new Rect(screen.x - viewport.x - 30, viewport.yMax - screen.y, 100, 30), $"-{diagnosticDamage:F1}");
         }
         GUI.EndGroup();
+    }
+
+    // Temporary HUD for balance testing, clipped independently to each camera.
+    private void DrawStaminaMeter(Rect viewport)
+    {
+        float width = Mathf.Min(220f, viewport.width - 24f);
+        if (width <= 0f || viewport.height < 50f) return;
+        float left = (viewport.width - width) * 0.5f;
+        float top = viewport.height - 42f;
+        Color oldColor = GUI.color;
+        GUI.color = new Color(0.08f, 0.09f, 0.08f, 0.85f);
+        GUI.DrawTexture(new Rect(left, top + 20f, width, 9f), Texture2D.whiteTexture);
+        GUI.color = SprintExhausted ? new Color(0.83f, 0.55f, 0.24f) : new Color(0.30f, 0.72f, 0.39f);
+        GUI.DrawTexture(new Rect(left, top + 20f, width * NormalizedStamina, 9f), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+        GUI.Label(new Rect(left, top, width, 20f), $"Stamina {CurrentStamina:F0} / {MaxStamina:F0}");
+        GUI.color = oldColor;
     }
 
     private static void DrawDiagnosticLine(Camera cam, Vector3 a, Vector3 b, Color color)
@@ -1250,8 +1380,13 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
     }
 
-    private void StartDodge(bool roll, Vector3 direction)
+    private bool StartDodge(bool roll, Vector3 direction)
     {
+        if (!TrySpendStamina(roll ? rollStaminaCost : quickstepStaminaCost))
+        {
+            bufferedDodge = 0;
+            return false;
+        }
         Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
         if (forward.sqrMagnitude < 0.001f) forward = Vector3.forward;
         Vector3 right = new Vector3(forward.z, 0f, -forward.x);
@@ -1269,6 +1404,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         guardHeld = false;
         CancelTurn();
         SetPhase((Phase)((int)(roll ? Phase.DodgeRollForward : Phase.DodgeForward) + octant));
+        return true;
     }
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
@@ -1310,20 +1446,23 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (action == 0 && (guardHeld || IsDefense(Current))) return;
         if (action != 0 && (CanAttackFromDefense || Current == Phase.Parry))
         {
-            attackOverridesGuard = true;
-            pendingParryUntil = 0;
             Phase next = action == 2 ? Phase.Heavy : Phase.Light;
             if (action == 1 && guardHeld && Current == Phase.BlockIdle &&
                 CombatClock < guardComboUntil)
                 next = guardComboNext;
+            if (!TryPayAttack(next)) return;
+            attackOverridesGuard = true;
+            pendingParryUntil = 0;
             SetPhase(next);
             return;
         }
         if (DodgeCancelable && action != 0)
         {
+            Phase next = action == 1 ? Phase.Light : Phase.Heavy;
+            if (!TryPayAttack(next)) return;
             attackOverridesGuard = guardHeld;
             bufferedDodge = 0;
-            SetPhase(action == 1 ? Phase.Light : Phase.Heavy);
+            SetPhase(next);
             return;
         }
         if (IsBusy)
@@ -1337,9 +1476,11 @@ public sealed class PlayerCombat : NetworkBehaviour
             SetPhase(Current == Phase.Stowed ? Phase.Drawing : Phase.Stowing);
         else
         {
+            Phase next = Current == Phase.Stowed ? (action == 1 ? Phase.QuickLight : Phase.QuickHeavy) :
+                (action == 1 ? Phase.Light : Phase.Heavy);
+            if (!TryPayAttack(next)) return;
             attackOverridesGuard = guardHeld;
-            SetPhase(Current == Phase.Stowed ? (action == 1 ? Phase.QuickLight : Phase.QuickHeavy) :
-                (action == 1 ? Phase.Light : Phase.Heavy));
+            SetPhase(next);
         }
     }
 
@@ -1389,7 +1530,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             SetPhase(Phase.Drawing);
             return;
         }
-        if (CombatClock < nextParryAllowedAt) return;
+        if (CombatClock < nextParryAllowedAt || CurrentStamina < parryStaminaCost) return;
         nextParryAllowedAt = CombatClock + parryRearmSeconds;
         SetPhase(Phase.Parry);
     }
@@ -1455,8 +1596,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (CombatClock > bufferedDodgeExpires) bufferedDodge = 0;
             else if (WeaponDrawn && CanInterruptForDodge() && CanStart())
             {
-                StartDodge(bufferedDodge == 2, bufferedDodgeDirection);
-                return;
+                if (StartDodge(bufferedDodge == 2, bufferedDodgeDirection)) return;
             }
         }
         // Blend directly back into guard when no follow-up is queued. Retain
@@ -1521,11 +1661,11 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Light3:
             case Phase.Recovery2: SetPhase(Phase.Ready); break;
             case Phase.Heavy:
-                if (queuedAttack == 2 && CanStart()) SetPhase(Phase.HeavyRepeat);
+                if (queuedAttack == 2 && CanStart() && TryPayAttack(Phase.HeavyRepeat)) SetPhase(Phase.HeavyRepeat);
                 else SetPhase(Phase.Ready);
                 break;
             case Phase.HeavyRepeat:
-                if (queuedAttack == 2 && CanStart()) SetPhase(Phase.Heavy);
+                if (queuedAttack == 2 && CanStart() && TryPayAttack(Phase.Heavy)) SetPhase(Phase.Heavy);
                 else SetPhase(Phase.Ready);
                 break;
             case Phase.Recovery: SetPhase(Phase.Ready); break;
@@ -1547,6 +1687,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             Current == Phase.Light || Current == Phase.Recovery ? Phase.Light2 :
             Current == Phase.Light2 || Current == Phase.Recovery2 ? Phase.Light3 : Phase.Light;
         if (Current == Phase.Heavy && next == Phase.Heavy) next = Phase.HeavyRepeat;
+        if (!TryPayAttack(next)) { queuedAttack = 0; return false; }
         SetPhase(next);
         return true;
     }
