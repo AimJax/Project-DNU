@@ -15,11 +15,11 @@ public static class CombatDamageResolver
         ResolveHit(hurtbox, attackerRoot, baseDamage, false, out appliedDamage, out _);
 
     public static bool TryResolveMeleeHit(CombatHurtbox hurtbox, Transform attackerRoot,
-        float baseDamage, out float appliedDamage, out CombatDefenseResult defense) =>
-        ResolveHit(hurtbox, attackerRoot, baseDamage, true, out appliedDamage, out defense);
+        float baseDamage, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false) =>
+        ResolveHit(hurtbox, attackerRoot, baseDamage, true, out appliedDamage, out defense, historicalMiss);
 
     private static bool ResolveHit(CombatHurtbox hurtbox, Transform attackerRoot,
-        float baseDamage, bool melee, out float appliedDamage, out CombatDefenseResult defense)
+        float baseDamage, bool melee, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false)
     {
         appliedDamage = 0f;
         defense = CombatDefenseResult.None;
@@ -44,7 +44,7 @@ public static class CombatDamageResolver
             CombatHealth attackerHealth = attackerRoot != null ? attackerRoot.GetComponent<CombatHealth>() : null;
             if (attackerHealth != null && (attackerHealth.IsDead || attackerHealth.IsPostureBroken)) return false;
             PlayerCombat defender = targetRoot.GetComponent<PlayerCombat>();
-            if (defender != null)
+            if (defender != null && !historicalMiss)
             {
                 defense = defender.ResolveIncomingMelee(attackerRoot, baseDamage);
                 if (defense == CombatDefenseResult.Dodge) return true;

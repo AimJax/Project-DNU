@@ -238,14 +238,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (toward.sqrMagnitude < 0.0001f || forward.sqrMagnitude < 0.0001f ||
             Vector3.Dot(toward.normalized, forward.normalized) <
             Mathf.Cos(defenseArcDegrees * 0.5f * Mathf.Deg2Rad)) return CombatDefenseResult.None;
-        if (Current == Phase.Parry && remaining > 0f)
-        {
-            if (!TrySpendStamina(parryStaminaCost)) return CombatDefenseResult.None;
-            SetPhase(Phase.ParryReaction);
-            nextParryAllowedAt = CombatClock; // Successful deflections can chain.
-            EmitDefenseFeedback(true);
+        if (Current == Phase.Parry && TryConfirmDeflection(CombatClock))
             return CombatDefenseResult.Parry;
-        }
         if (Current == Phase.BlockEnter || Current == Phase.BlockIdle ||
             (guardHeld && (Current == Phase.BlockReaction || Current == Phase.ParryReaction)))
         {
@@ -264,6 +258,26 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         return CombatDefenseResult.None;
     }
+    private bool TryConfirmDeflection(double contactTime)
+    {
+        if (health == null || health.IsDead || health.IsPostureBroken ||
+            contactTime < parryOpenedAt || contactTime > parryClosedAt ||
+            !TrySpendStamina(parryStaminaCost)) return false;
+        parryClosedAt = -100;
+        SetPhase(Phase.ParryReaction);
+        nextParryAllowedAt = CombatClock;
+        EmitDefenseFeedback(true);
+        return true;
+    }
+
+    private bool FacingContact(Transform attacker)
+    {
+        Vector3 delta = Vector3.ProjectOnPlane(attacker.position - transform.position, Vector3.up);
+        return delta.sqrMagnitude > 0.0001f &&
+            Vector3.Dot(delta.normalized, Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized)
+            >= Mathf.Cos(defenseArcDegrees * 0.5f * Mathf.Deg2Rad);
+    }
+
     private static AudioClip MakeClash(bool parry)
     {
         const int sampleRate = 24000;
@@ -816,6 +830,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         predictedParryUntil = 0;
+        parryOpenedAt = parryClosedAt = requestedParryTime = -100;
+        pendingContacts.Clear();
         parryDiagnostic = "No input";
         remoteBladeValid = false;
         remoteDiagnosticReceivedAt = -1f;
@@ -853,6 +869,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (Offline || (IsSpawned && IsServer))
         {
             UpdateStamina();
+            FlushPendingContacts();
             AdvancePhase();
         }
 
@@ -1169,42 +1186,81 @@ public sealed class PlayerCombat : NetworkBehaviour
         foreach (var entry in sampleTargets)
         {
             if (health != null && health.IsPostureBroken) break;
-            if (CombatDamageResolver.TryResolveMeleeHit(entry.Value, transform, damage,
-                out float applied, out CombatDefenseResult defense))
+            if (swingTargets.Contains(entry.Key)) continue;
+            swingTargets.Add(entry.Key);
+            var contact = new PendingContact
             {
-                swingTargets.Add(entry.Key);
-                Vector3 point = entry.Value.HurtboxCollider.ClosestPoint(sword.position);
-                Vector3 direction = (entry.Key.position - transform.position).normalized;
-                float strength = Current == Phase.Heavy || Current == Phase.HeavyRepeat ? 1f : Current == Phase.Light3 ? 0.7f : 0.45f;
-                if (defense == CombatDefenseResult.Dodge)
-                {
-                    diagnosticLast = "Evaded " + entry.Key.name;
-                    continue;
-                }
-                if (defense == CombatDefenseResult.Parry) ReceiveParryRebound(-direction);
-                else if (defense == CombatDefenseResult.Block) BeginDefensiveHitstop(0.06f);
-                else BeginStrikeHitstop();
-                if (applied > 0f)
-                {
-                    CombatHealth victim = entry.Key.GetComponent<CombatHealth>();
-                    if (victim != null) victim.ReceiveImpact(direction, strength);
-                    if (IsSpawned) ImpactPresentationRpc(point, direction, strength);
-                    else PresentImpact(point, direction, strength);
-                }
-                diagnosticHits++;
-                if (assisted) diagnosticAssistHits++;
-                if (!AttackActive) diagnosticOutsideHits++;
-                diagnosticLast = $"{(assisted ? "Assist" : "Blade")} {entry.Key.name}: {entry.Value.BodyRegion}, {defense}, {applied:F2} damage";
-                diagnosticDamage = applied;
-                diagnosticDamageTime = Time.unscaledTime;
-                diagnosticDamagePoint = entry.Value.transform.position;
-                if ((Application.isEditor || Debug.isDebugBuild) && IsSpawned && IsServer && !IsOwner)
-                    DiagnosticHitRpc(diagnosticDamagePoint, applied, (int)entry.Value.BodyRegion);
-                if (Debug.isDebugBuild || Application.isEditor)
-                    Debug.Log($"[Sword Hit] {entry.Key.name}: {entry.Value.BodyRegion}, {applied:F2} damage", this);
-            }
-            else { diagnosticRejected++; diagnosticLast = $"Resolver rejected {entry.Key.name}"; }
+                Hurtbox = entry.Value, Damage = damage, Assisted = assisted,
+                Time = CombatClock, Due = CombatClock + ContactGrace,
+                Point = entry.Value.HurtboxCollider.ClosestPoint(sword.position),
+                Direction = (entry.Key.position - transform.position).normalized,
+                Strength = Current == Phase.Heavy || Current == Phase.HeavyRepeat ? 1f : Current == Phase.Light3 ? 0.7f : 0.45f
+            };
+            PlayerCombat defender = entry.Key.GetComponent<PlayerCombat>();
+            // Only unresolved frontal contacts against remote defenders wait.
+            if (defender != null && defender.CanDeferContact && defender.FacingContact(transform) &&
+                !defender.IsDodging && !IsDefense(defender.Current))
+                pendingContacts.Add(contact);
+            else ResolveContact(contact, false);
         }
+    }
+
+    private void FlushPendingContacts()
+    {
+        for (int i = 0; i < pendingContacts.Count;)
+        {
+            PendingContact contact = pendingContacts[i];
+            if (contact.Hurtbox == null || contact.Hurtbox.CharacterRoot == null)
+            {
+                pendingContacts.RemoveAt(i);
+                continue;
+            }
+            PlayerCombat defender = contact.Hurtbox.CharacterRoot.GetComponent<PlayerCombat>();
+            bool valid = defender != null && defender.parryOpenedAt <= contact.Time &&
+                defender.parryClosedAt >= contact.Time;
+            if (!valid && CombatClock < contact.Due) { i++; continue; }
+            pendingContacts.RemoveAt(i);
+            if (valid && defender.TryConfirmDeflection(contact.Time))
+            {
+                if (health != null) health.AddPosturePressure(contact.Damage * 1.5f);
+                ReceiveParryRebound(-contact.Direction);
+                diagnosticHits++;
+                diagnosticLast = "Compensated parry";
+            }
+            else ResolveContact(contact, true);
+        }
+    }
+
+    private void ResolveContact(PendingContact contact, bool historicalMiss)
+    {
+        if (contact.Hurtbox == null || contact.Hurtbox.CharacterRoot == null) return;
+        Transform target = contact.Hurtbox.CharacterRoot;
+        if (!CombatDamageResolver.TryResolveMeleeHit(contact.Hurtbox, transform, contact.Damage,
+            out float applied, out CombatDefenseResult defense, historicalMiss))
+        {
+            diagnosticRejected++;
+            return;
+        }
+        if (defense == CombatDefenseResult.Dodge) { diagnosticLast = "Evaded " + target.name; return; }
+        if (defense == CombatDefenseResult.Parry) ReceiveParryRebound(-contact.Direction);
+        else if (defense == CombatDefenseResult.Block) BeginDefensiveHitstop(0.06f);
+        else BeginStrikeHitstop();
+        if (applied > 0f)
+        {
+            CombatHealth victim = target.GetComponent<CombatHealth>();
+            if (victim != null) victim.ReceiveImpact(contact.Direction, contact.Strength);
+            if (IsSpawned) ImpactPresentationRpc(contact.Point, contact.Direction, contact.Strength);
+            else PresentImpact(contact.Point, contact.Direction, contact.Strength);
+        }
+        diagnosticHits++;
+        if (contact.Assisted) diagnosticAssistHits++;
+        if (!AttackActive && !historicalMiss) diagnosticOutsideHits++;
+        diagnosticLast = $"{target.name}: {defense}, {applied:F2} damage";
+        diagnosticDamage = applied;
+        diagnosticDamageTime = Time.unscaledTime;
+        diagnosticDamagePoint = contact.Point;
+        if ((Application.isEditor || Debug.isDebugBuild) && IsSpawned && IsServer && !IsOwner)
+            DiagnosticHitRpc(contact.Point, applied, (int)contact.Hurtbox.BodyRegion);
     }
 
     private bool BlockedByEnvironment(Vector3 origin, Vector3 contact, Transform target)
@@ -1455,6 +1511,22 @@ public sealed class PlayerCombat : NetworkBehaviour
     }
 
     private double predictedParryUntil;
+    private double parryOpenedAt = -100, parryClosedAt = -100;
+    private double requestedParryTime = -100;
+    private const double ContactGrace = 0.15;
+    private struct PendingContact
+    {
+        public CombatHurtbox Hurtbox;
+        public float Damage, Strength;
+        public bool Assisted;
+        public double Time, Due;
+        public Vector3 Point, Direction;
+    }
+    private readonly List<PendingContact> pendingContacts = new();
+    private bool CanDeferContact => IsSpawned && !IsOwner && WeaponDrawn &&
+        health != null && !health.IsDead && !health.IsPostureBroken &&
+        CanBeginParryFromPhase() && CanStart();
+
     private uint parryRequestSequence;
     private string parryDiagnostic = "No input";
 
@@ -1478,7 +1550,11 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void RequestParryRpc(uint sequence, double observedServerTime)
     {
         double age = CombatClock - observedServerTime;
+        // Client clock is a bounded hint, never an unrestricted rewind.
+        requestedParryTime = double.IsNaN(age) || double.IsInfinity(age) ? CombatClock :
+            System.Math.Max(CombatClock - ContactGrace, System.Math.Min(CombatClock, observedServerTime));
         Accept(3);
+        requestedParryTime = -100;
         ParryAcknowledgedRpc(sequence, Current == Phase.Parry, (byte)Current,
             (float)(age * 1000.0));
     }
@@ -1782,11 +1858,15 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         }
         nextParryAllowedAt = CombatClock + parryRearmSeconds;
+        parryOpenedAt = requestedParryTime >= 0 ? requestedParryTime : CombatClock;
+        parryClosedAt = parryOpenedAt + parryWindowSeconds;
         SetPhase(Phase.Parry);
     }
 
     private void SetPhase(Phase phase)
     {
+        if (phase != Phase.Parry && phase != Phase.BlockIdle && phase != Phase.BlockExit)
+            parryClosedAt = -100;
         guardComboUntil = 0;
         if (phase == Phase.Ready || phase == Phase.Relaxed || phase == Phase.Stowed || IsDefense(phase) || IsDodgePhase(phase) ||
             phase == Phase.GuardBreak || phase == Phase.GuardBreakUnarmed || IsReactionPhase(phase))
