@@ -77,6 +77,11 @@ public class PlayerAnimation : NetworkBehaviour
     public bool LockedCombatStance => combat != null && combat.WeaponDrawn &&
         (IsSpawned && !IsOwner ? networkLockOn.Value : movement != null && movement.IsLockedOn);
 
+    public bool CanShowFatigue => IsSpawned && !IsOwner
+        ? CanStartRemoteCombat && networkHorizontalSpeed.Value < .06f
+        : movement != null && movement.IsPhysicallyGrounded && movement.HorizontalSpeed < .06f &&
+          movement.CurrentPosture == PlayerMovement.PostureState.Standing && !movement.IsRecoveringFromHardLanding;
+
     public bool CanStartRemoteCombat => networkGrounded.Value &&
         networkPosture.Value == (byte)PlayerMovement.PostureState.Standing &&
         !networkHardLanding.Value;

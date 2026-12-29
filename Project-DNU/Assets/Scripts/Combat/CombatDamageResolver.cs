@@ -15,11 +15,11 @@ public static class CombatDamageResolver
         ResolveHit(hurtbox, attackerRoot, baseDamage, false, out appliedDamage, out _);
 
     public static bool TryResolveMeleeHit(CombatHurtbox hurtbox, Transform attackerRoot,
-        float baseDamage, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false) =>
-        ResolveHit(hurtbox, attackerRoot, baseDamage, true, out appliedDamage, out defense, historicalMiss);
+        float baseDamage, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false, Vector3? contact = null, Vector3? incoming = null) =>
+        ResolveHit(hurtbox, attackerRoot, baseDamage, true, out appliedDamage, out defense, historicalMiss, contact, incoming);
 
     private static bool ResolveHit(CombatHurtbox hurtbox, Transform attackerRoot,
-        float baseDamage, bool melee, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false)
+        float baseDamage, bool melee, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false, Vector3? contact = null, Vector3? incoming = null)
     {
         appliedDamage = 0f;
         defense = CombatDefenseResult.None;
@@ -46,7 +46,8 @@ public static class CombatDamageResolver
             PlayerCombat defender = targetRoot.GetComponent<PlayerCombat>();
             if (defender != null && !historicalMiss)
             {
-                defense = defender.ResolveIncomingMelee(attackerRoot, baseDamage);
+                defense = defender.ResolveIncomingMelee(attackerRoot, baseDamage,
+                    contact ?? hurtbox.HurtboxCollider.bounds.center, incoming ?? (targetRoot.position - attackerRoot.position).normalized);
                 if (defense == CombatDefenseResult.Dodge) return true;
                 if (defense == CombatDefenseResult.Parry)
                 {

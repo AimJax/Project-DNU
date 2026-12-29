@@ -231,6 +231,7 @@ public sealed class CombatHealth : NetworkBehaviour
     {
         if (!CanModifyHealth() || IsDead || IsPostureBroken) return;
         SetPosturePressure(MaxPosture);
+        consumedBreak = false;
         SetPostureBroken(true);
         dummyBreakRemaining = dummyBreakSeconds;
     }
@@ -257,7 +258,7 @@ public sealed class CombatHealth : NetworkBehaviour
         {
             // PlayerCombat owns its authored break phase and releases posture
             // when it ends. Non-player health components use a timed break.
-            if (impactCombat == null)
+            if (impactCombat == null && !InPair)
             {
                 dummyBreakRemaining -= Time.deltaTime * ReceivedImpactRate;
                 if (dummyBreakRemaining <= 0f) CompletePostureBreak();
@@ -266,6 +267,116 @@ public sealed class CombatHealth : NetworkBehaviour
         }
         if (PosturePressure > 0f && ImpactClock >= postureRecoveryAt)
             SetPosturePressure(PosturePressure - postureRecoveryPerSecond * Time.deltaTime);
+    }
+
+    // Both characters use the same server timestamp, including late observers.
+    private readonly NetworkVariable<double> pairClock = new(-1);
+    private readonly NetworkVariable<Vector3> pairFacing = new();
+    private readonly NetworkVariable<float> pairRate = new(1);
+    private double localClock = -1;
+    private Vector3 localFacing;
+    private float localRate;
+    private double shownClock = -1;
+    private CombatHealth claimant;
+    private bool consumedBreak;
+    internal bool InPair => PairStart >= 0;
+    private double PairStart => IsSpawned ? pairClock.Value : localClock;
+    internal Vector3 PairForward => IsSpawned ? pairFacing.Value : localFacing;
+    internal float PairAge => (float)(ImpactClock - PairStart);
+    internal float PairSpeed => IsSpawned ? pairRate.Value : localRate;
+    internal const float Contact = 15f / 30f, Freeze = 0.085f, Length = 39f / 30f;
+    internal float PairTime
+    {
+        get
+        {
+            float elapsed = PairAge - Contact / PairSpeed;
+            return Mathf.Max(0, (PairAge - Mathf.Clamp(elapsed, 0, Freeze)) * PairSpeed);
+        }
+    }
+    internal bool ValidVictim => isActiveAndEnabled && !IsDead && IsPostureBroken &&
+        !consumedBreak && impactAnimator != null && impactAnimator.HasState(0, VictimState) &&
+        (impactCombat != null ? impactCombat.CanReceiveRiposte : DummyReaction == CombatReaction.None);
+    internal bool TryClaim(CombatHealth attacker, Vector3 forward, float rate)
+    {
+        if (!CanModifyHealth() || !ValidVictim || InPair || attacker == null || attacker == this ||
+            attacker.InPair || attacker.IsDead || attacker.IsPostureBroken || !attacker.CanModifyHealth()) return false;
+        claimant = attacker;
+        double start = ImpactClock + (IsSpawned ? 0.10 : 0);
+        SetPair(start, -forward, rate);
+        attacker.SetPair(start, forward, rate);
+        return true;
+    }
+    private void SetPair(double start, Vector3 facing, float rate)
+    {
+        if (IsSpawned)
+        {
+            pairFacing.Value = facing;
+            pairRate.Value = rate;
+            pairClock.Value = start;
+        }
+        else { localClock = start; localFacing = facing; localRate = rate; }
+    }
+    internal bool ClaimedBy(CombatHealth actor) => InPair && claimant == actor && actor != null;
+    internal bool CriticalHit(CombatHealth actor, float damage)
+    {
+        if (!ClaimedBy(actor) || !ValidVictim || !CanModifyHealth() || actor.IsDead ||
+            PairTime < Contact || !float.IsFinite(damage) || damage <= 0) return false;
+        consumedBreak = true;
+        if (!TryApplyDamage(damage)) return false;
+        if (IsDead) RegisterDamageReaction(actor.transform, damage, true, false);
+        return true;
+    }
+    internal void ReleasePair()
+    {
+        if (!InPair || !CanModifyHealth()) return;
+        var other = claimant;
+        claimant = null;
+        SetPair(-1, Vector3.zero, 1);
+        if (other != null && other.InPair) other.SetPair(-1, Vector3.zero, 1);
+        if (consumedBreak && IsPostureBroken) CompletePostureBreak();
+    }
+
+    private static readonly int VictimState = Animator.StringToHash("Base Layer.RiposteVictim");
+    private static readonly int StrikeState = Animator.StringToHash("Base Layer.Riposte");
+    internal void PresentPair(bool attacker)
+    {
+        if (impactAnimator == null || !InPair) return;
+        float time = PairTime;
+        int state = attacker ? StrikeState : VictimState;
+        if (shownClock != PairStart)
+        {
+            shownClock = PairStart;
+            impactAnimator.CrossFadeInFixedTime(state, 0.085f, 0, time);
+        }
+        float after = PairAge - Contact / PairSpeed;
+        impactAnimator.speed = PairAge < 0 || (after >= 0 && after < Freeze) ? 0 : PairSpeed;
+        var info = impactAnimator.GetCurrentAnimatorStateInfo(0);
+        if (!impactAnimator.IsInTransition(0) && info.fullPathHash == state &&
+            Mathf.Abs(info.normalizedTime * Length - time) > 0.045f)
+            impactAnimator.Play(state, 0, Mathf.Clamp01(time / Length));
+    }
+    private bool dummyPaired;
+    private void UpdateVictim()
+    {
+        if (InPair && CanModifyHealth() && (IsDead || !isActiveAndEnabled || PairTime > Length + .2f ||
+            (impactCombat == null || !impactCombat.PerformingRiposte) &&
+            (claimant == null || !claimant.InPair || claimant.IsDead || !claimant.isActiveAndEnabled ||
+             !IsPostureBroken || DummyReaction != CombatReaction.None)))
+            ReleasePair();
+        if (impactCombat != null) return;
+        if (InPair && !IsDead)
+        {
+            dummyPaired = true;
+            if (CanModifyHealth()) transform.rotation = Quaternion.RotateTowards(transform.rotation,
+                Quaternion.LookRotation(PairForward), 480 * Time.deltaTime);
+            PresentPair(false);
+        }
+        else if (dummyPaired)
+        {
+            dummyPaired = false;
+            presentedDummyBreak = !IsPostureBroken;
+            if (!trainingDummy && !IsDead) impactAnimator.CrossFadeInFixedTime("Base Layer.Idle", .12f);
+        }
     }
 
     private void PresentDummyPosture()
@@ -347,6 +458,8 @@ public sealed class CombatHealth : NetworkBehaviour
 
     private void OnDisable()
     {
+        ReleasePair();
+        shownClock = -1;
         RestoreRecoil();
         if (impactAnimator != null && impactCombat == null) impactAnimator.speed = 1f;
     }
@@ -358,7 +471,8 @@ public sealed class CombatHealth : NetworkBehaviour
         UpdatePosture();
         UpdateDummyReaction();
         UpdateDebugHealth();
-        PresentDummyPosture();
+        UpdateVictim();
+        if (!InPair) PresentDummyPosture();
         if (!trainingDummy || trainingRegenerationPerSecond <= 0f || !CanModifyHealth()) return;
         if (CurrentHealth >= MaxHealth || (IsDead && dummyReactionRemaining > 0f)) { trainingRegenClock = 0f; return; }
         trainingRegenClock += Time.deltaTime;
@@ -397,6 +511,8 @@ public sealed class CombatHealth : NetworkBehaviour
 
         if (IsServer)
         {
+            SetPair(-1, Vector3.zero, 1);
+            claimant = null;
             networkHealth.Value = maxHealth;
             networkDebugHealthMode.Value = 0;
             SetDummyReaction(CombatReaction.None);
@@ -411,6 +527,9 @@ public sealed class CombatHealth : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        ReleasePair();
+        localClock = shownClock = -1;
+        claimant = null;
         networkHealth.OnValueChanged -= OnHealthChanged;
         offlineHealth = maxHealth;
         offlineDebugHealthMode = CombatDebugHealthMode.Normal;

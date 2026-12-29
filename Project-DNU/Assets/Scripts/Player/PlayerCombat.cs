@@ -18,7 +18,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         DodgeRollForward, DodgeRollForwardRight, DodgeRollRight, DodgeRollBackwardRight, DodgeRollBackward, DodgeRollBackwardLeft, DodgeRollLeft, DodgeRollForwardLeft,
         GuardQuickDraw, GuardBreak, GuardBreakUnarmed,
         HitReactionFront, HitReactionBack, HitReactionLeft, HitReactionRight,
-        HeavyStagger, KnockdownFront, KnockdownBack, GetUpFront, GetUpBack, DeathFront, DeathBack
+        HeavyStagger, KnockdownFront, KnockdownBack, GetUpFront, GetUpBack, DeathFront, DeathBack,
+        Riposte, ParriedRecoil
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -27,6 +28,184 @@ public sealed class PlayerCombat : NetworkBehaviour
     private Phase offlinePhase;
     private Phase Current => IsSpawned ? (Phase)networkPhase.Value : offlinePhase;
     [SerializeField, Min(1f)] private float combatReadyTimeoutSeconds = 5f;
+    [Header("Riposte")]
+    [SerializeField, Min(1f)] private float riposteDamage = 75;
+    [SerializeField, Min(1.75f)] private float riposteRange = 2.10f;
+    [SerializeField, Range(0.85f, 1.2f)] private float ripostePlayback = 1;
+    [SerializeField, Range(5, 45)] private float riposteHalfAngle = 28;
+    private const float PairDistance = 1.77f;
+    private CombatHealth victim;
+    private bool connected;
+    internal bool PerformingRiposte => Current == Phase.Riposte;
+    internal bool CanReceiveRiposte => isActiveAndEnabled && IsGuardBrokenPhase && !ReactionActive;
+    internal bool Paired => health != null && health.InPair;
+    private static Vector3 Flat(Vector3 v) { v.y = 0; return v; }
+
+    private bool WithinRiposteReach(CombatHealth target)
+    {
+        if (target == null || target == health || target.IsSpawned != IsSpawned || !target.ValidVictim) return false;
+        Vector3 delta = target.transform.position - transform.position;
+        Vector3 flat = Flat(delta);
+        return Mathf.Abs(delta.y) <= .19f && flat.magnitude >= 1.13f && flat.magnitude <= riposteRange &&
+            Vector3.Angle(transform.forward, flat) <= riposteHalfAngle &&
+            Vector3.Angle(target.transform.forward, -flat) <= 70 &&
+            !BlockedByEnvironment(transform.position + Vector3.up, target.transform.position + Vector3.up, target.transform);
+    }
+
+    private bool TryRiposte(CombatHealth selected, bool locked)
+    {
+        if (!WeaponDrawn || !bladeReady || health == null || guardHeld || Paired || !CanStart() ||
+            (Current != Phase.Ready && Current != Phase.Relaxed) || (locked && selected == null)) return false;
+        CombatHealth target = null;
+        if (locked)
+        {
+            if (!WithinRiposteReach(selected)) return false;
+            target = selected;
+        }
+        else
+        {
+            int count = Physics.OverlapSphereNonAlloc(transform.position + Vector3.up, riposteRange,
+                assistHits, hurtboxMask, QueryTriggerInteraction.Collide);
+            if (count == assistHits.Length) return false;
+            for (int i = 0; i < count; i++)
+            {
+                var box = assistHits[i].GetComponent<CombatHurtbox>();
+                if (box == null || box.CharacterRoot == null) continue;
+                var candidate = box.CharacterRoot.GetComponent<CombatHealth>();
+                if (candidate == target || !WithinRiposteReach(candidate)) continue;
+                if (target != null) return false; // Ambiguous unlocked attack.
+                target = candidate;
+            }
+        }
+        if (target == null) return false;
+        // A losing simultaneous request must not fall through to a normal swing.
+        if (target.InPair || !TryPayAttack(Phase.Light)) return true;
+        Vector3 facing = Flat(target.transform.position - transform.position).normalized;
+        if (!target.TryClaim(health, facing, ripostePlayback)) return true;
+        victim = target;
+        connected = false;
+        Vector3 destination = target.transform.position - facing * PairDistance;
+        pendingParryUntil = 0;
+        bufferedDodge = 0;
+        if (IsSpawned) pairGoal.Value = destination; else localGoal = destination;
+        CancelTurn();
+        SetPhase(Phase.Riposte);
+        return true;
+    }
+    private readonly NetworkVariable<Vector3> pairGoal = new();
+    private Vector3 localGoal;
+    // The same owner that normally drives the capsule performs the short alignment sweep.
+    internal Vector3 PairStep(float dt)
+    {
+        if (!Paired) return Vector3.zero;
+        transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(health.PairForward), dt * 480);
+        if (!PerformingRiposte || health.PairTime >= CombatHealth.Contact) return Vector3.zero;
+        return Vector3.ClampMagnitude(Flat((IsSpawned ? pairGoal.Value : localGoal) - transform.position), dt * 2.8f);
+    }
+    private void ReleaseRiposte()
+    {
+        if (victim != null && victim.ClaimedBy(health)) victim.ReleasePair();
+        victim = null;
+        if (health != null) health.ReleasePair();
+    }
+    private void AdvanceRiposte()
+    {
+        if (victim == null || !victim.ClaimedBy(health) || !Paired || victim.IsDead ||
+            !victim.isActiveAndEnabled || !victim.IsPostureBroken || health.IsPostureBroken ||
+            health.PairTime >= CombatHealth.Length)
+        {
+            ReleaseRiposte();
+            SetPhase(Phase.Ready);
+            return;
+        }
+        if (connected || health.PairTime < CombatHealth.Contact) return;
+        Vector3 gap = victim.transform.position - transform.position;
+        if (Flat(gap - health.PairForward * PairDistance).magnitude > .14f || Mathf.Abs(gap.y) > .2f ||
+            Vector3.Angle(transform.forward, gap) > 12 || Vector3.Angle(victim.transform.forward, -gap) > 18 ||
+            BlockedByEnvironment(transform.position + Vector3.up, victim.transform.position + Vector3.up, victim.transform) ||
+            !victim.CriticalHit(health, riposteDamage))
+        {
+            ReleaseRiposte();
+            SetPhase(Phase.Ready);
+            return;
+        }
+        connected = true;
+        Vector3 point = victim.transform.position + Vector3.up * 1.45f;
+        EmitDefenseFeedback(true);
+        BeginDefensiveHitstop(CombatHealth.Freeze);
+        victim.ReceiveImpact(gap.normalized, 1);
+        if (IsSpawned) ImpactPresentationRpc(point, gap.normalized, 1);
+        else PresentImpact(point, gap.normalized, 1);
+    }
+
+    private readonly NetworkVariable<int> blockEvent = new();
+    private int localBlock, shownBlock;
+    private int BlockEvent => IsSpawned ? blockEvent.Value : localBlock;
+    private static readonly string[] BlockNames = { "BlockReactionHigh", "BlockReactionLow", "BlockReactionLeft", "BlockReactionRight" };
+    internal static int BlockSide(Vector3 localPoint, Vector3 incoming)
+    {
+        if (localPoint.y >= 1.85f) return 0;
+        if (localPoint.y < 1.16f) return 1;
+        if (Mathf.Abs(localPoint.x) > .13f) return localPoint.x < 0 ? 2 : 3;
+        if (Mathf.Abs(incoming.x) > .22f) return incoming.x > 0 ? 2 : 3;
+        return localPoint.y < 1.48f ? 1 : 0;
+    }
+    private void RecordBlock(Vector3 point, Vector3 incoming)
+    {
+        int code = ((BlockEvent & ~3) + 4) | BlockSide(transform.InverseTransformPoint(point),
+            transform.InverseTransformDirection(incoming));
+        if (IsSpawned) blockEvent.Value = code; else localBlock = code;
+    }
+    private bool parried;
+    private readonly NetworkVariable<bool> recoveryPose = new();
+    private bool localRecovery, shownRecovery;
+    private void SetRecoveryPose(bool value)
+    {
+        if (IsSpawned) recoveryPose.Value = value; else localRecovery = value;
+    }
+    private bool tired, showingFatigue, wasPaired;
+    private void PolishPresentation()
+    {
+        if (animator == null || health == null) return;
+        if (Paired && (PerformingRiposte || IsGuardBrokenPhase) && !health.IsDead)
+        {
+            wasPaired = true;
+            shownRecovery = false;
+            health.PresentPair(PerformingRiposte);
+            return;
+        }
+        if (wasPaired)
+        {
+            wasPaired = false;
+            if (IsGuardBrokenPhase) presented = -1;
+        }
+        bool recovery = IsGuardBrokenPhase && (IsSpawned ? recoveryPose.Value : localRecovery);
+        // Hold the stagger before its baked return, without changing the vulnerability clock.
+        if (Current == Phase.GuardBreak && !recovery && attackPresentationElapsed >= .70f)
+            animator.speed = 0;
+        if (recovery && !shownRecovery)
+            animator.CrossFadeInFixedTime("Base Layer.GuardBreakRecovery", .10f, 0, 0);
+        shownRecovery = recovery;
+        tired = NormalizedStamina <= (tired ? .22f : .025f);
+        bool eligible = (Current == Phase.Ready || Current == Phase.Relaxed) && !health.IsDead &&
+            !health.IsPostureBroken && !ReactionActive && TurnCode == 0 &&
+            presentation != null && presentation.CanShowFatigue;
+        bool show = tired && eligible;
+        if (show == showingFatigue) return;
+        showingFatigue = show;
+        if (show) animator.CrossFadeInFixedTime("Base Layer.ExhaustedIdle", .18f, 0, 0);
+        else if (TurnCode == 0 && (Current == Phase.Ready || Current == Phase.Relaxed))
+            BlendLocomotion(Current == Phase.Ready || LockedCombatStance ? ReadyState : RelaxedState, .14f);
+    }
+
+    [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
+    private void BlockedRecoilRpc(byte strike) => ShowBlockedRecoil((Phase)strike);
+    private void ShowBlockedRecoil(Phase strike)
+    {
+        if (animator != null && Current == strike && IsStrikePhase)
+            animator.CrossFadeInFixedTime("Base Layer.BlockedRecoil", .065f, 0, 0);
+    }
+
     [Header("Stamina")]
     [SerializeField, Min(1f)] private float maxStamina = 100f;
     [SerializeField, Min(0f)] private float staminaRegenPerSecond = 20f;
@@ -225,7 +404,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
     }
     // This method is called only by the authoritative melee damage resolver.
-    public CombatDefenseResult ResolveIncomingMelee(Transform attackerRoot, float incomingDamage)
+    public CombatDefenseResult ResolveIncomingMelee(Transform attackerRoot, float incomingDamage, Vector3 point, Vector3 incoming)
     {
         if (!(Offline || (IsSpawned && IsServer)) || attackerRoot == null ||
             health == null || health.IsDead) return CombatDefenseResult.None;
@@ -252,6 +431,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 health.ForcePostureBreak();
                 return CombatDefenseResult.None;
             }
+            RecordBlock(point, incoming);
             SetPhase(Phase.BlockReaction);
             EmitDefenseFeedback(false);
             return CombatDefenseResult.Block;
@@ -344,6 +524,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     public void ReceiveParryRebound(Vector3 direction)
     {
         if (!(Offline || (IsSpawned && IsServer))) return;
+        parried = IsStrikePhase || Current == Phase.Recovery || Current == Phase.Recovery2;
         BeginDefensiveHitstop(0.11f);
         if (health != null) health.ReceiveImpact(direction, 0.7f);
         Vector3 point = transform.position + Vector3.up * 1.3f;
@@ -456,6 +637,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void OnDisable()
     {
+        ReleaseRiposte();
+        parried = showingFatigue = wasPaired = shownRecovery = false;
         if (animator != null) animator.speed = 1f;
         if (strikeTrail != null) { strikeTrail.emitting = false; strikeTrail.Clear(); }
         CancelTurn();
@@ -501,7 +684,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             // A lock toggle with an otherwise unchanged Relaxed phase still
             // needs an explicit locomotion handoff after a combat turn.
-            if (code == 0 && CanTurn && Current == Phase.Relaxed && lockStanceChanged)
+            if (code == 0 && CanTurn && !showingFatigue && Current == Phase.Relaxed && lockStanceChanged)
                 BlendLocomotion(idleState, 0.12f);
             return;
         }
@@ -768,7 +951,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed && Current != Phase.Ready;
     public bool InCombat => Current == Phase.Ready || Current == Phase.Light || (Current == Phase.Heavy || Current == Phase.HeavyRepeat) ||
         Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3 ||
-        IsDefense(Current) || IsDodging || Current == Phase.GuardBreak;
+        IsDefense(Current) || IsDodging || Current == Phase.GuardBreak || PerformingRiposte || Current == Phase.ParriedRecoil;
 
     private void Awake()
     {
@@ -829,6 +1012,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        ReleaseRiposte();
+        parried = showingFatigue = wasPaired = shownRecovery = false;
         predictedParryUntil = 0;
         parryOpenedAt = parryClosedAt = requestedParryTime = -100;
         pendingContacts.Clear();
@@ -906,7 +1091,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         if (!CanTurn && localTurn != 0) CancelTurn();
         if (Current == Phase.Parry || Current == Phase.ParryReaction ||
-            ReactionActive || IsGuardBrokenPhase)
+            ReactionActive || IsGuardBrokenPhase || PerformingRiposte || Current == Phase.ParriedRecoil)
             predictedParryUntil = 0;
         if (IsSpawned && IsOwner && !IsServer &&
             Time.unscaledTimeAsDouble < predictedParryUntil && animator != null && handlingLayer >= 0)
@@ -924,6 +1109,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         PresentTurn();
         attackPlaybackRate = CombinedImpactRate * StrikeRate(attackPresentationElapsed * 30f);
         if (animator != null) animator.speed = attackPlaybackRate;
+        PolishPresentation();
         attackPresentationElapsed += Time.deltaTime * attackPlaybackRate;
         if (handlingLayer >= 0)
         {
@@ -1193,6 +1379,9 @@ public sealed class PlayerCombat : NetworkBehaviour
                 Hurtbox = entry.Value, Damage = damage, Assisted = assisted,
                 Time = CombatClock, Due = CombatClock + ContactGrace,
                 Point = entry.Value.HurtboxCollider.ClosestPoint(sword.position),
+                Incoming = previousBladeValid && (sword.TransformPoint(bladeTipLocal) - (previousGrip + previousSwordRotation * bladeTipLocal)).sqrMagnitude > .00001f
+                    ? (sword.TransformPoint(bladeTipLocal) - (previousGrip + previousSwordRotation * bladeTipLocal)).normalized
+                    : (entry.Key.position - transform.position).normalized,
                 Direction = (entry.Key.position - transform.position).normalized,
                 Strength = Current == Phase.Heavy || Current == Phase.HeavyRepeat ? 1f : Current == Phase.Light3 ? 0.7f : 0.45f
             };
@@ -1236,14 +1425,18 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (contact.Hurtbox == null || contact.Hurtbox.CharacterRoot == null) return;
         Transform target = contact.Hurtbox.CharacterRoot;
         if (!CombatDamageResolver.TryResolveMeleeHit(contact.Hurtbox, transform, contact.Damage,
-            out float applied, out CombatDefenseResult defense, historicalMiss))
+            out float applied, out CombatDefenseResult defense, historicalMiss, contact.Point, contact.Incoming))
         {
             diagnosticRejected++;
             return;
         }
         if (defense == CombatDefenseResult.Dodge) { diagnosticLast = "Evaded " + target.name; return; }
         if (defense == CombatDefenseResult.Parry) ReceiveParryRebound(-contact.Direction);
-        else if (defense == CombatDefenseResult.Block) BeginDefensiveHitstop(0.06f);
+        else if (defense == CombatDefenseResult.Block)
+        {
+            BeginDefensiveHitstop(0.06f);
+            if (IsSpawned) BlockedRecoilRpc((byte)Current); else ShowBlockedRecoil(Current);
+        }
         else BeginStrikeHitstop();
         if (applied > 0f)
         {
@@ -1501,7 +1694,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private bool CanStart()
     {
-        if (ReactionActive || IsGuardBrokenPhase || (health != null && (health.IsDead || health.IsPostureBroken)))
+        if (Paired || ReactionActive || IsGuardBrokenPhase || (health != null && (health.IsDead || health.IsPostureBroken)))
             return false;
         if (IsSpawned && !IsOwner)
             return presentation != null && presentation.CanStartRemoteCombat;
@@ -1520,7 +1713,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         public float Damage, Strength;
         public bool Assisted;
         public double Time, Due;
-        public Vector3 Point, Direction;
+        public Vector3 Point, Direction, Incoming;
     }
     private readonly List<PendingContact> pendingContacts = new();
     private bool CanDeferContact => IsSpawned && !IsOwner && WeaponDrawn &&
@@ -1664,10 +1857,12 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void Request(byte action)
     {
+        bool locked = action == 1 && movement.IsLockedOn;
+        CombatHealth target = locked ? movement.CombatTarget : null;
         if (Offline || (IsSpawned && IsServer))
-            Accept(action);
+            Accept(action, target, locked);
         else if (IsSpawned && IsOwner)
-            RequestCombatRpc(action);
+            RequestCombatRpc(action, locked, target != null && target.IsSpawned ? target.NetworkObjectId : ulong.MaxValue);
     }
 
     private void RequestDodge(bool roll, Vector3 direction)
@@ -1726,12 +1921,15 @@ public sealed class PlayerCombat : NetworkBehaviour
     }
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-    private void RequestCombatRpc(byte action)
+    private void RequestCombatRpc(byte action, bool locked, ulong targetId)
     {
-        Accept(action);
+        CombatHealth selected = null;
+        if (locked && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(targetId, out var target))
+            selected = target.GetComponent<CombatHealth>();
+        Accept(action, selected, locked);
     }
 
-    private void Accept(byte action)
+    private void Accept(byte action, CombatHealth selected = null, bool locked = false)
     {
         if (action == 4)
         {
@@ -1760,6 +1958,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         }
         if (action > 2 || !CanStart()) return;
+        if (action == 1 && TryRiposte(selected, locked)) return;
         if (action == 0 && (guardHeld || IsDefense(Current))) return;
         if (action != 0 && (CanAttackFromDefense || Current == Phase.Parry))
         {
@@ -1865,6 +2064,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void SetPhase(Phase phase)
     {
+        if (PerformingRiposte || (Paired && IsGuardBrokenPhase)) ReleaseRiposte();
+        if (IsGuardBrokenPhase || phase == Phase.GuardBreak) SetRecoveryPose(false);
         if (phase != Phase.Parry && phase != Phase.BlockIdle && phase != Phase.BlockExit)
             parryClosedAt = -100;
         guardComboUntil = 0;
@@ -1910,6 +2111,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.BlockEnter: remaining = 0.167f; break;
             case Phase.BlockIdle: remaining = 0f; break;
             case Phase.BlockExit: remaining = 0.233f; break;
+            case Phase.ParriedRecoil: remaining = 22f / 30f; break;
             case Phase.BlockReaction: remaining = 0.433f; break;
             case Phase.ParryReaction: remaining = 0.4f; break;
             case Phase.GuardBreak:
@@ -1921,7 +2123,17 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void AdvancePhase()
     {
-        if (AdvanceDamageReaction()) return;
+        if (AdvanceDamageReaction()) { parried = false; return; }
+        if (PerformingRiposte) { AdvanceRiposte(); return; }
+        if (parried)
+        {
+            parried = false;
+            if (health != null && !health.IsPostureBroken && (IsStrikePhase || Current == Phase.Recovery || Current == Phase.Recovery2))
+            {
+                SetPhase(Phase.ParriedRecoil);
+                return;
+            }
+        }
         if (health != null && health.IsPostureBroken && !IsGuardBrokenPhase && !ProtectedDefenseAction)
         {
             // Defer the phase switch until Update so a hit resolver never
@@ -1935,6 +2147,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         if (IsGuardBrokenPhase)
         {
+            if (Paired) return;
+            if (health != null && !health.IsPostureBroken) remaining = 0;
+            if (remaining <= 17f / 30f && Current == Phase.GuardBreak) SetRecoveryPose(true);
             remaining -= Time.deltaTime * CombinedImpactRate;
             if (remaining <= 0f)
             {
@@ -2003,6 +2218,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.GuardQuickDraw: SetPhase(guardHeld ? Phase.BlockEnter : Phase.Relaxed); break;
             case Phase.Parry: SetPhase(guardHeld ? Phase.BlockIdle : Phase.BlockExit); break;
             case Phase.BlockEnter: SetPhase(guardHeld ? Phase.BlockIdle : Phase.BlockExit); break;
+            case Phase.ParriedRecoil:
             case Phase.BlockExit: SetPhase(Phase.Ready); break;
             case Phase.BlockReaction:
             case Phase.ParryReaction: SetPhase(guardHeld ? Phase.BlockIdle : Phase.BlockExit); break;
@@ -2117,6 +2333,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void PresentPhase()
     {
         if (animator == null || (presented == (int)Current &&
+            (Current != Phase.BlockReaction || shownBlock == BlockEvent) &&
             (!IsDodging || presentedDodgeSequence == DodgeSequence)))
             return;
         if (IsDodging) presentedDodgeSequence = DodgeSequence;
@@ -2152,7 +2369,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 // Blend out the guard/draw arm overlay together with the full-body hit pose.
                 FadeHandling(0f, Mathf.Min(0.12f, reactionBlend));
             }
-            else if (MovementCommitted && !IsDodging && IsDefense(previous) && IsStrikePhase)
+            else if (MovementCommitted && !IsDodging && IsDefense(previous) && (IsStrikePhase || IsGuardBrokenPhase))
             {
                 // Blend the visible guard pose into the strike instead of dropping the overlay.
                 FadeHandling(0f, 0.12f);
@@ -2171,6 +2388,12 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         // Disengagement uses one continuous base-layer pose blend. Do not
         // introduce an independent sword-arm pose through the handling layer.
+        if (PerformingRiposte || Current == Phase.ParriedRecoil)
+        {
+            expectedAttackState = 0;
+            if (!PerformingRiposte) animator.CrossFadeInFixedTime("Base Layer.ParriedRecoil", .075f, 0, 0);
+            return;
+        }
         if (Current == Phase.ExitCombat)
         {
             expectedAttackState = 0;
@@ -2202,7 +2425,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (IsGuardBrokenPhase)
         {
             expectedAttackState = 0;
-            if (handlingLayer >= 0)
+            if (handlingLayer >= 0 && !IsDefense(previous))
             {
                 handlingWeight = 0f;
                 FadeHandling(0f, 0.001f);
@@ -2240,7 +2463,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             else
                 BlendLocomotion(ReadyState, returningToGuard ? poseBlend :
                     enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
-            int overlayState = Animator.StringToHash("Weapon Handling." + Current);
+            shownBlock = BlockEvent;
+            int overlayState = Animator.StringToHash("Weapon Handling." +
+                (Current == Phase.BlockReaction ? BlockNames[shownBlock & 3] : Current.ToString()));
             if (handlingWeight > 0.001f)
                 animator.CrossFadeInFixedTime(overlayState, enteringParry ? 0.035f : parryToGuard ? poseBlend : 0.10f, handlingLayer, 0f);
             else

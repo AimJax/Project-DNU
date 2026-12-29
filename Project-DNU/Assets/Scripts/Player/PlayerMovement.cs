@@ -17,6 +17,8 @@ public class PlayerMovement : MonoBehaviour
     [Header("References")]
     [SerializeField] private Transform cameraTransform;
     private ThirdPersonCamera lockCamera;
+    internal CombatHealth CombatTarget => IsLockedOn && lockCamera.LockTarget != null
+        ? lockCamera.LockTarget.GetComponentInParent<CombatHealth>() : null;
     public bool IsLockedOn => lockCamera != null && lockCamera.IsLockedOn;
 
     private Vector3 LockFacingDirection()
@@ -993,6 +995,8 @@ public class PlayerMovement : MonoBehaviour
         // Preserve vertical gravity and grounding; resolve only the planar
         // body trajectory. Hurtbox triggers are not used as physical barriers.
         Vector3 desiredMove = velocity * deltaTime + attackStep;
+        if (combat != null && combat.Paired && wasGrounded)
+            desiredMove += combat.PairStep(deltaTime);
         CollisionFlags collisions =
             controller.Move(ResolvePlayerBodyMotion(desiredMove, deltaTime));
 
