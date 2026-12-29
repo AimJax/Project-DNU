@@ -1396,11 +1396,19 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (IsDefense(Current) && handlingLayer >= 0)
         {
             expectedAttackState = 0;
-            FadeHandling(1f, Current == Phase.Parry ? 0.04f : 0.10f);
-            BlendLocomotion(ReadyState, 0.16f);
+            // Match the upper-body fade to the outgoing pose instead of
+            // snapping the sword arm into guard while the base is still blending.
+            bool fromAttack = previous == Phase.Light || previous == Phase.Light2 ||
+                previous == Phase.Light3 || previous == Phase.Heavy ||
+                previous == Phase.HeavyRepeat || previous == Phase.Recovery ||
+                previous == Phase.Recovery2;
+            bool enteringParry = Current == Phase.Parry;
+            float poseBlend = enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.10f;
+            FadeHandling(1f, poseBlend);
+            BlendLocomotion(ReadyState, enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
             int overlayState = Animator.StringToHash("Weapon Handling." + Current);
             if (handlingWeight > 0.001f)
-                animator.CrossFadeInFixedTime(overlayState, 0.10f, handlingLayer, 0f);
+                animator.CrossFadeInFixedTime(overlayState, enteringParry ? 0.06f : 0.10f, handlingLayer, 0f);
             else
                 animator.Play(overlayState, handlingLayer, 0f);
             return;
