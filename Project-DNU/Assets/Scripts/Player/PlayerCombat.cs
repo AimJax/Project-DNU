@@ -81,6 +81,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     private AudioSource defenseAudio;
     private double nextParryAllowedAt;
     private bool guardHeld, previousGuard;
+    private bool attackOverridesGuard;
+    private bool CanAttackFromDefense => Current == Phase.BlockEnter || Current == Phase.BlockIdle ||
+        Current == Phase.BlockExit || Current == Phase.BlockReaction || Current == Phase.ParryReaction;
     public bool GuardMovementActive => Current == Phase.Parry || Current == Phase.BlockEnter ||
         Current == Phase.BlockIdle || Current == Phase.BlockReaction || Current == Phase.ParryReaction;
     public float GuardMovementMultiplier => GuardMovementActive ? guardMovementMultiplier : 1f;
@@ -1139,10 +1142,10 @@ public sealed class PlayerCombat : NetworkBehaviour
             charging = false;
             RequestDodge(rollPressed, movement.GetCameraRelativeDodgeDirection());
         }
-        if (!dodgePressed && !guard && !IsDefense(Current) &&
-            (!IsBusy || CanBufferAttack || DodgeCancelable) && CanStart())
+        if (!dodgePressed &&
+            (!IsBusy || CanBufferAttack || DodgeCancelable || CanAttackFromDefense || Current == Phase.Parry) && CanStart())
         {
-            if (!IsBusy && draw && !previousDraw)
+            if (!guard && !IsBusy && draw && !previousDraw)
             {
                 charging = false;
                 Request(0);
@@ -1261,10 +1264,18 @@ public sealed class PlayerCombat : NetworkBehaviour
                 pendingParryUntil = CombatClock + 0.20;
             return;
         }
-        if (action > 2 || !CanStart() || guardHeld || IsDefense(Current))
+        if (action > 2 || !CanStart()) return;
+        if (action == 0 && (guardHeld || IsDefense(Current))) return;
+        if (action != 0 && (CanAttackFromDefense || Current == Phase.Parry))
+        {
+            attackOverridesGuard = true;
+            pendingParryUntil = 0;
+            SetPhase(action == 1 ? Phase.Light : Phase.Heavy);
             return;
+        }
         if (DodgeCancelable && action != 0)
         {
+            attackOverridesGuard = guardHeld;
             bufferedDodge = 0;
             SetPhase(action == 1 ? Phase.Light : Phase.Heavy);
             return;
@@ -1278,15 +1289,17 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         if (action == 0)
             SetPhase(Current == Phase.Stowed ? Phase.Drawing : Phase.Stowing);
-        else if (Current == Phase.Stowed)
-            SetPhase(action == 1 ? Phase.QuickLight : Phase.QuickHeavy);
         else
-            SetPhase(action == 1 ? Phase.Light : Phase.Heavy);
+        {
+            attackOverridesGuard = guardHeld;
+            SetPhase(Current == Phase.Stowed ? (action == 1 ? Phase.QuickLight : Phase.QuickHeavy) :
+                (action == 1 ? Phase.Light : Phase.Heavy));
+        }
     }
 
     private void TryBeginGuard()
     {
-        if (!guardHeld || !CanStart() || !CanInterruptForDefense()) return;
+        if (!guardHeld || attackOverridesGuard || !CanStart() || !CanInterruptForDefense()) return;
         if (Current == Phase.Stowed) SetPhase(Phase.GuardQuickDraw);
         else SetPhase(Phase.BlockEnter);
     }
@@ -1307,6 +1320,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void SetPhase(Phase phase)
     {
+        if (phase == Phase.Ready || phase == Phase.Relaxed || phase == Phase.Stowed || IsDefense(phase) || IsDodgePhase(phase))
+            attackOverridesGuard = false;
         ResetBladeSweep();
         hitstopIssued = false;
         if (IsSpawned)
@@ -1367,7 +1382,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 return;
             }
         }
-        if (guardHeld && CanInterruptForDefense() && CanStart())
+        if (guardHeld && !attackOverridesGuard && CanInterruptForDefense() && CanStart())
         {
             TryBeginGuard();
             return;
