@@ -1434,12 +1434,12 @@ public sealed class PlayerCombat : NetworkBehaviour
                 lungeDistance = 0f;
             }
             motionProgress += deltaTime * CombinedImpactRate;
-            float t = Mathf.Clamp01(motionProgress / Mathf.Max(0.01f, DodgeDuration(Current)));
-            float eased = IsDodgeRoll ? Mathf.SmoothStep(0f, 1f, t) : 1f - (1f - t) * (1f - t);
+            float dodgeProgress = Mathf.Clamp01(motionProgress / Mathf.Max(0.01f, DodgeDuration(Current)));
+            float eased = IsDodgeRoll ? Mathf.SmoothStep(0f, 1f, dodgeProgress) : 1f - (1f - dodgeProgress) * (1f - dodgeProgress);
             float targetDistance = (IsDodgeRoll ? dodgeRollDistance : quickstepDistance) * eased;
-            float step = Mathf.Max(0f, targetDistance - lungeDistance);
+            float dodgeStep = Mathf.Max(0f, targetDistance - lungeDistance);
             lungeDistance = targetDistance;
-            return DodgeWorldDirection * step;
+            return DodgeWorldDirection * dodgeStep;
         }
         if (motionPhase != (int)Current)
         {
