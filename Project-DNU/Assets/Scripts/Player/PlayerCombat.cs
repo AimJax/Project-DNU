@@ -1122,6 +1122,17 @@ public sealed class PlayerCombat : NetworkBehaviour
                 FadeHandling(0f, previous == Phase.ExitCombat ? 0.32f : lastHandlingPhase == Phase.Drawing ? 0.22f : 0.25f);
             }
         }
+        // Disengagement uses one continuous base-layer pose blend. Do not
+        // introduce an independent sword-arm pose through the handling layer.
+        if (Current == Phase.ExitCombat)
+        {
+            expectedAttackState = 0;
+            lastHandlingPhase = Current;
+            if (handlingLayer >= 0)
+                FadeHandling(0f, 0.12f);
+            BlendLocomotion(RelaxedState, 0.38f);
+            return;
+        }
         if (Handling && handlingLayer >= 0)
         {
             lastHandlingPhase = Current;
