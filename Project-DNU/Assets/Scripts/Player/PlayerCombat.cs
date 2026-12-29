@@ -15,7 +15,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2, Ready, HeavyRepeat,
         Parry, BlockEnter, BlockIdle, BlockExit, BlockReaction, ParryReaction,
         DodgeForward, DodgeForwardRight, DodgeRight, DodgeBackwardRight, DodgeBackward, DodgeBackwardLeft, DodgeLeft, DodgeForwardLeft,
-        DodgeRollForward, DodgeRollForwardRight, DodgeRollRight, DodgeRollBackwardRight, DodgeRollBackward, DodgeRollBackwardLeft, DodgeRollLeft, DodgeRollForwardLeft
+        DodgeRollForward, DodgeRollForwardRight, DodgeRollRight, DodgeRollBackwardRight, DodgeRollBackward, DodgeRollBackwardLeft, DodgeRollLeft, DodgeRollForwardLeft,
+        GuardQuickDraw
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -446,7 +447,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private static readonly int StowState = Animator.StringToHash("Weapon Handling.StowWeapon");
 
     public bool WeaponDrawn => Current != Phase.Stowed && Current != Phase.Drawing &&
-        Current != Phase.QuickLight && Current != Phase.QuickHeavy;
+        Current != Phase.QuickLight && Current != Phase.QuickHeavy && Current != Phase.GuardQuickDraw;
     public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat &&
         Current != Phase.Parry && Current != Phase.BlockEnter && Current != Phase.BlockIdle && Current != Phase.BlockExit;
     public float AttackTurnSpeed
@@ -609,6 +610,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Stowed: inHand = false; break;
             case Phase.Drawing: inHand = ReachedTransfer(DrawState, 10f / 24f); break;
             case Phase.QuickLight:
+            case Phase.GuardQuickDraw:
             case Phase.QuickHeavy: inHand = ReachedTransfer(QuickState, 5f / 11f); break;
             case Phase.Stowing: inHand = !ReachedTransfer(StowState, 15f / 24f); break;
             default: inHand = true; break;
@@ -1285,7 +1287,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void TryBeginGuard()
     {
         if (!guardHeld || !CanStart() || !CanInterruptForDefense()) return;
-        if (Current == Phase.Stowed) SetPhase(Phase.Drawing);
+        if (Current == Phase.Stowed) SetPhase(Phase.GuardQuickDraw);
         else SetPhase(Phase.BlockEnter);
     }
 
@@ -1324,7 +1326,8 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Drawing:
             case Phase.Stowing: remaining = 0.8f; break;
             case Phase.QuickLight:
-            case Phase.QuickHeavy: remaining = 0.367f; break;
+            case Phase.QuickHeavy:
+            case Phase.GuardQuickDraw: remaining = 0.367f; break;
             case Phase.Light: remaining = 19f / 30f; break;
             case Phase.Light2: remaining = 15f / 30f; break;
             case Phase.Light3: remaining = 39f / 30f; break;
@@ -1397,7 +1400,8 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         switch (Current)
         {
-            case Phase.Drawing: SetPhase(guardHeld ? Phase.BlockEnter : Phase.Relaxed); break;
+            case Phase.Drawing:
+            case Phase.GuardQuickDraw: SetPhase(guardHeld ? Phase.BlockEnter : Phase.Relaxed); break;
             case Phase.Parry: SetPhase(guardHeld ? Phase.BlockEnter : Phase.BlockExit); break;
             case Phase.BlockEnter: SetPhase(guardHeld ? Phase.BlockIdle : Phase.BlockExit); break;
             case Phase.BlockExit: SetPhase(Phase.Ready); break;
@@ -1618,6 +1622,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Relaxed: state = "Base Layer.ShortswordHandling.RelaxedLocomotion"; blend = previous == Phase.ExitCombat ? 0.30f : 0.08f; break;
             case Phase.Stowing: state = "Base Layer.ShortswordHandling.StowWeapon"; break;
             case Phase.QuickLight:
+            case Phase.GuardQuickDraw:
             case Phase.QuickHeavy: state = "Base Layer.ShortswordHandling.QuickDraw"; break;
             case Phase.Light: state = "Base Layer.ShortswordCombat.LightAttack01"; blend = 0.02f; break;
             case Phase.Light2: state = "Base Layer.ShortswordCombat.LightAttack02"; blend = 0.02f; break;
