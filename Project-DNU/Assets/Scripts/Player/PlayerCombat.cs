@@ -82,6 +82,10 @@ public sealed class PlayerCombat : NetworkBehaviour
     private double nextParryAllowedAt;
     private bool guardHeld, previousGuard;
     private bool attackOverridesGuard;
+    // Authority-only combo memory while the player briefly returns to held guard.
+    private const float GuardComboContinuationSeconds = 0.7f;
+    private Phase guardComboNext = Phase.Light;
+    private double guardComboUntil;
     private bool CanAttackFromDefense => Current == Phase.BlockEnter || Current == Phase.BlockIdle ||
         Current == Phase.BlockExit || Current == Phase.BlockReaction || Current == Phase.ParryReaction;
     public bool GuardMovementActive => Current == Phase.Parry || Current == Phase.BlockEnter ||
@@ -550,6 +554,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         charging = false;
         guardHeld = false;
         previousGuard = false;
+        guardComboUntil = 0;
         guardClassifying = guardHoldSent = false;
         pendingParryUntil = 0;
         bufferedDodge = 0;
@@ -1245,6 +1250,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (action == 4)
         {
             guardHeld = false;
+            guardComboUntil = 0;
             if (Current == Phase.BlockIdle || Current == Phase.BlockEnter)
                 SetPhase(Phase.BlockExit);
             return;
@@ -1270,7 +1276,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             attackOverridesGuard = true;
             pendingParryUntil = 0;
-            SetPhase(action == 1 ? Phase.Light : Phase.Heavy);
+            Phase next = action == 2 ? Phase.Heavy : Phase.Light;
+            if (action == 1 && guardHeld && Current == Phase.BlockIdle &&
+                CombatClock < guardComboUntil)
+                next = guardComboNext;
+            SetPhase(next);
             return;
         }
         if (DodgeCancelable && action != 0)
@@ -1303,7 +1313,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     // changing phase and resetting its history.
     private bool CanRestoreHeldGuardAfterAttack()
     {
-        if (!guardHeld || !attackOverridesGuard || HitstopActive || !CanStart())
+        // A deliberate buffered follow-up keeps the normal authored combo link.
+        // Return to guard early only when no follow-up has been requested.
+        if (!guardHeld || !attackOverridesGuard || queuedAttack != 0 || HitstopActive || !CanStart())
             return false;
         if (Current == Phase.Recovery || Current == Phase.Recovery2)
             return true;
@@ -1337,6 +1349,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void SetPhase(Phase phase)
     {
+        guardComboUntil = 0;
         if (phase == Phase.Ready || phase == Phase.Relaxed || phase == Phase.Stowed || IsDefense(phase) || IsDodgePhase(phase))
             attackOverridesGuard = false;
         ResetBladeSweep();
@@ -1399,11 +1412,18 @@ public sealed class PlayerCombat : NetworkBehaviour
                 return;
             }
         }
-        // Held guard takes priority over the optional attack recovery/combo tail.
-        // Blend straight into the sustained guard rather than replaying entry.
+        // Blend directly back into guard when no follow-up is queued. Retain
+        // the next light in the chain for a short window across that guard pose.
         if (CanRestoreHeldGuardAfterAttack())
         {
+            Phase nextLight = Current == Phase.Light || Current == Phase.Recovery ? Phase.Light2 :
+                Current == Phase.Light2 || Current == Phase.Recovery2 ? Phase.Light3 : Phase.Light;
             SetPhase(Phase.BlockIdle);
+            if (nextLight != Phase.Light)
+            {
+                guardComboNext = nextLight;
+                guardComboUntil = CombatClock + GuardComboContinuationSeconds;
+            }
             return;
         }
         if (guardHeld && !attackOverridesGuard && CanInterruptForDefense() && CanStart())
