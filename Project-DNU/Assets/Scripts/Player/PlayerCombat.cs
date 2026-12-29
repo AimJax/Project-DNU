@@ -20,7 +20,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private Phase offlinePhase;
     private Phase Current => IsSpawned ? (Phase)networkPhase.Value : offlinePhase;
-    [SerializeField, Min(1f)] private float combatInactivityTimeout = 5f;
+    [SerializeField, Min(1f)] private float combatReadyTimeoutSeconds = 5f;
     [Header("Weapon Hit Detection")]
     [SerializeField, Min(0.001f)] private float bladeRadius = 0.025f;
     [SerializeField] private bool overrideBladeSegment;
@@ -977,7 +977,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Recovery:
             case Phase.Recovery2: remaining = 0.7f; break;
             case Phase.ExitCombat: remaining = 0.6f; break;
-            case Phase.Ready: remaining = Mathf.Max(1f, combatInactivityTimeout); break;
+            case Phase.Ready: remaining = Mathf.Max(1f, combatReadyTimeoutSeconds); break;
             default: remaining = 0f; break;
         }
         phaseDuration = remaining;
