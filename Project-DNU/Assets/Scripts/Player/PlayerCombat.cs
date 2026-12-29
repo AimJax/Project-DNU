@@ -2085,6 +2085,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             bool fromHeavy = previous == Phase.Heavy || previous == Phase.HeavyRepeat;
             float poseBlend = returningToGuard ? (fromHeavy ? 0.20f : 0.16f) :
                 enteringParry ? 0.045f : 0.10f;
+            bool parryToGuard = (previous == Phase.Parry || previous == Phase.ParryReaction) &&
+                (Current == Phase.BlockIdle || Current == Phase.BlockEnter);
+            if (parryToGuard) poseBlend = 0.22f;
             if (fromReaction) poseBlend = reactionBlend;
             FadeHandling(1f, poseBlend);
             if (fromReaction)
@@ -2094,7 +2097,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                     enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
             int overlayState = Animator.StringToHash("Weapon Handling." + Current);
             if (handlingWeight > 0.001f)
-                animator.CrossFadeInFixedTime(overlayState, enteringParry ? 0.035f : 0.10f, handlingLayer, 0f);
+                animator.CrossFadeInFixedTime(overlayState, enteringParry ? 0.035f : parryToGuard ? poseBlend : 0.10f, handlingLayer, 0f);
             else
                 animator.Play(overlayState, handlingLayer, 0f);
             return;
