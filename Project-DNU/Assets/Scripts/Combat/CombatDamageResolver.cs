@@ -57,7 +57,11 @@ public static class CombatDamageResolver
                 {
                     targetHealth.AddPosturePressure(baseDamage * BlockPressureScale);
                     regionalDamage *= defender.BlockDamageMultiplier;
-                    if (regionalDamage <= 0.00001f) return true;
+                    if (regionalDamage <= 0.00001f)
+                    {
+                        targetHealth.RegisterDamageReaction(attackerRoot, baseDamage, wasBroken, true);
+                        return true;
+                    }
                 }
             }
         }

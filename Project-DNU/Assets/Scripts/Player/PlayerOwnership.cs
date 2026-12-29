@@ -6,6 +6,11 @@ using Unity.Netcode;
 [RequireComponent(typeof(NetworkObject))]
 public class PlayerOwnership : NetworkBehaviour
 {
+    // Includes remote replicas: only owners simulate movement, but all
+    // enabled character bodies must block their counterparts.
+    public static PlayerOwnership[] ActivePlayers => FindObjectsByType<PlayerOwnership>();
+    public CharacterController BodyController => characterController;
+
     private PlayerInput playerInput;
     private PlayerMovement playerMovement;
     private CharacterController characterController;
@@ -38,6 +43,7 @@ public class PlayerOwnership : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         SetLocalControl(false);
+        if (characterController != null) characterController.enabled = false;
     }
 
     public override void OnGainedOwnership()
@@ -88,7 +94,8 @@ public class PlayerOwnership : NetworkBehaviour
             playerMovement.enabled = local;
 
         if (characterController != null)
-            characterController.enabled = local;
+            // Remote replicas remain solid; only the owner runs movement.
+            characterController.enabled = local || IsSpawned;
 
         if (playerCamera != null)
             playerCamera.enabled = local;
