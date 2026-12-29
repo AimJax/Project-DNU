@@ -2126,5 +2126,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerCombat
   heavyHoldSeconds: 0.2
   combatReadyTimeoutSeconds: 5
+  parryWindowSeconds: 0.167
+  parryRearmSeconds: 0.35
+  defenseArcDegrees: 120
+  blockDamageReduction: 1
+  guardMovementMultiplier: 0.6
+  blockClashOverride: {fileID: 0}
+  parryClashOverride: {fileID: 0}
   sword: {fileID: 4022998472085763853}
   handSocket: {fileID: 849053847007116890}

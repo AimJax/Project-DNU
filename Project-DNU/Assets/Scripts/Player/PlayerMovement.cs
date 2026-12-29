@@ -662,7 +662,8 @@ public class PlayerMovement : MonoBehaviour
             speed = crouchSpeed;
 
         if (CombatMovementActive)
-            speed = CombatMoveSpeed * CombatDirectionalScale(input);
+            speed = CombatMoveSpeed * CombatDirectionalScale(input) *
+                (combat != null ? combat.GuardMovementMultiplier : 1f);
 
         Vector3 facing = CombatMovementActive ? forward : direction;
 

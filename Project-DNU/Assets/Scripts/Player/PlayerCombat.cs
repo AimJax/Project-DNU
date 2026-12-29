@@ -12,7 +12,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     private enum Phase : byte
     {
         Stowed, Drawing, Relaxed, Stowing, QuickLight, QuickHeavy,
-        Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2, Ready, HeavyRepeat
+        Light, Heavy, Recovery, ExitCombat, Light2, Light3, Recovery2, Ready, HeavyRepeat,
+        Parry, BlockEnter, BlockIdle, BlockExit, BlockReaction, ParryReaction
     }
 
     [SerializeField, Min(0.05f)] private float heavyHoldSeconds = 0.2f;
@@ -21,6 +22,140 @@ public sealed class PlayerCombat : NetworkBehaviour
     private Phase offlinePhase;
     private Phase Current => IsSpawned ? (Phase)networkPhase.Value : offlinePhase;
     [SerializeField, Min(1f)] private float combatReadyTimeoutSeconds = 5f;
+    [Header("Defense")]
+    [SerializeField, Range(0.05f, 0.3f)] private float parryWindowSeconds = 0.167f;
+    [SerializeField, Range(0.1f, 1f)] private float parryRearmSeconds = 0.35f;
+    [SerializeField, Range(45f, 180f)] private float defenseArcDegrees = 120f;
+    [SerializeField, Range(0f, 1f)] private float blockDamageReduction = 1f;
+    [SerializeField, Range(0.1f, 1f)] private float guardMovementMultiplier = 0.6f;
+    [SerializeField] private AudioClip blockClashOverride, parryClashOverride;
+    private static AudioClip defaultBlockClash, defaultParryClash;
+    private AudioSource defenseAudio;
+    private double nextParryAllowedAt;
+    private bool guardHeld, previousGuard;
+    public bool GuardMovementActive => Current == Phase.Parry || Current == Phase.BlockEnter ||
+        Current == Phase.BlockIdle || Current == Phase.BlockReaction || Current == Phase.ParryReaction;
+    public float GuardMovementMultiplier => GuardMovementActive ? guardMovementMultiplier : 1f;
+    public float BlockDamageMultiplier => 1f - blockDamageReduction;
+    private static bool IsDefense(Phase phase) =>
+        phase == Phase.Parry || phase == Phase.BlockEnter || phase == Phase.BlockIdle ||
+        phase == Phase.BlockExit || phase == Phase.BlockReaction || phase == Phase.ParryReaction;
+
+    private bool CanInterruptForDefense()
+    {
+        if (!IsBusy || Current == Phase.ExitCombat || Current == Phase.BlockExit) return true;
+        switch (Current)
+        {
+            case Phase.Light: return PhaseFrame < 5f;
+            case Phase.Light2: return PhaseFrame < 3f;
+            case Phase.Light3: return PhaseFrame < 5f;
+            case Phase.Heavy:
+            case Phase.HeavyRepeat: return PhaseFrame < 12f;
+            case Phase.Recovery:
+            case Phase.Recovery2: return RecoveryCancelable;
+            default: return false;
+        }
+    }
+    // This method is called only by the authoritative melee damage resolver.
+    public CombatDefenseResult ResolveIncomingMelee(Transform attackerRoot)
+    {
+        if (!(Offline || (IsSpawned && IsServer)) || attackerRoot == null ||
+            health == null || health.IsDead || !WeaponDrawn) return CombatDefenseResult.None;
+        Vector3 toward = attackerRoot.position - transform.position;
+        toward.y = 0f;
+        Vector3 forward = transform.forward;
+        forward.y = 0f;
+        if (toward.sqrMagnitude < 0.0001f || forward.sqrMagnitude < 0.0001f ||
+            Vector3.Dot(toward.normalized, forward.normalized) <
+            Mathf.Cos(defenseArcDegrees * 0.5f * Mathf.Deg2Rad)) return CombatDefenseResult.None;
+        if (Current == Phase.Parry && remaining > 0f)
+        {
+            SetPhase(Phase.ParryReaction);
+            EmitDefenseFeedback(true);
+            return CombatDefenseResult.Parry;
+        }
+        if (Current == Phase.BlockEnter || Current == Phase.BlockIdle ||
+            (guardHeld && (Current == Phase.BlockReaction || Current == Phase.ParryReaction)))
+        {
+            SetPhase(Phase.BlockReaction);
+            EmitDefenseFeedback(false);
+            return CombatDefenseResult.Block;
+        }
+        return CombatDefenseResult.None;
+    }
+    private static AudioClip MakeClash(bool parry)
+    {
+        const int sampleRate = 24000;
+        int length = Mathf.RoundToInt(sampleRate * (parry ? 0.16f : 0.21f));
+        float[] data = new float[length];
+        uint rng = parry ? 0x43c671u : 0x1b98f3u;
+        float fundamental = parry ? 920f : 410f;
+        for (int i = 0; i < length; i++)
+        {
+            float t = (float)i / sampleRate;
+            rng = unchecked(rng * 1664525u + 1013904223u);
+            float hiss = ((rng >> 8) / 16777215f) * 2f - 1f;
+            float metal = Mathf.Sin(2f * Mathf.PI * fundamental * t) * 0.40f +
+                Mathf.Sin(2f * Mathf.PI * fundamental * 1.53f * t) * 0.28f +
+                Mathf.Sin(2f * Mathf.PI * fundamental * 2.19f * t) * 0.20f;
+            float envelope = Mathf.Min(1f, t * 700f) * Mathf.Exp(-t * (parry ? 26f : 20f));
+            data[i] = (metal + hiss * Mathf.Exp(-t * 85f) * 0.35f) *
+                envelope * (parry ? 0.45f : 0.36f);
+        }
+        AudioClip clip = AudioClip.Create(parry ? "DNU Parry Clash" : "DNU Block Clash",
+            length, 1, sampleRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+    private void PresentDefenseFeedback(bool parry)
+    {
+        impactLocalStart = Time.unscaledTime;
+        impactStrength = parry ? 0.65f : 0.25f;
+        if (Application.isBatchMode) return;
+        AudioClip clip = parry ? parryClashOverride : blockClashOverride;
+        if (clip == null)
+        {
+            if (parry)
+                clip = defaultParryClash != null ? defaultParryClash : (defaultParryClash = MakeClash(true));
+            else
+                clip = defaultBlockClash != null ? defaultBlockClash : (defaultBlockClash = MakeClash(false));
+        }
+        if (defenseAudio == null)
+        {
+            defenseAudio = GetComponent<AudioSource>();
+            if (defenseAudio == null) defenseAudio = gameObject.AddComponent<AudioSource>();
+            defenseAudio.playOnAwake = false;
+            defenseAudio.spatialBlend = 0.8f;
+            defenseAudio.minDistance = 1.5f;
+            defenseAudio.maxDistance = 18f;
+        }
+        defenseAudio.PlayOneShot(clip);
+    }
+    private void EmitDefenseFeedback(bool parry)
+    {
+        if (IsSpawned) DefenseFeedbackRpc(parry);
+        else PresentDefenseFeedback(parry);
+    }
+    [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
+    private void DefenseFeedbackRpc(bool parry) => PresentDefenseFeedback(parry);
+
+    private void BeginDefensiveHitstop(float seconds)
+    {
+        hitstopIssued = true;
+        double until = CombatClock + seconds;
+        if (IsSpawned) networkHitstopUntil.Value = System.Math.Max(networkHitstopUntil.Value, until);
+        else offlineHitstopUntil = System.Math.Max(offlineHitstopUntil, until);
+    }
+    public void ReceiveParryRebound(Vector3 direction)
+    {
+        if (!(Offline || (IsSpawned && IsServer))) return;
+        BeginDefensiveHitstop(0.11f);
+        if (health != null) health.ReceiveImpact(direction, 0.7f);
+        Vector3 point = transform.position + Vector3.up * 1.3f;
+        if (IsSpawned) ImpactPresentationRpc(point, direction, 0.7f);
+        else PresentImpact(point, direction, 0.7f);
+    }
+
     [Header("Weapon Hit Detection")]
     [SerializeField, Min(0.001f)] private float bladeRadius = 0.025f;
     [SerializeField] private bool overrideBladeSegment;
@@ -260,7 +395,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public bool WeaponDrawn => Current != Phase.Stowed && Current != Phase.Drawing &&
         Current != Phase.QuickLight && Current != Phase.QuickHeavy;
-    public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat;
+    public bool MovementCommitted => IsBusy && Current != Phase.Drawing && Current != Phase.Stowing && Current != Phase.ExitCombat &&
+        Current != Phase.Parry && Current != Phase.BlockEnter && Current != Phase.BlockIdle && Current != Phase.BlockExit;
     public float AttackTurnSpeed
     {
         get
@@ -301,7 +437,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     }
     public bool IsBusy => Current != Phase.Stowed && Current != Phase.Relaxed && Current != Phase.Ready;
     public bool InCombat => Current == Phase.Ready || Current == Phase.Light || (Current == Phase.Heavy || Current == Phase.HeavyRepeat) ||
-        Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3;
+        Current == Phase.Recovery || Current == Phase.Recovery2 || Current == Phase.Light2 || Current == Phase.Light3 || IsDefense(Current);
 
     private void Awake()
     {
@@ -336,8 +472,11 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         presented = -1;
         inputReady = false;
+        previousGuard = false;
         if (IsServer)
         {
+            guardHeld = false;
+            nextParryAllowedAt = 0;
             if (animator != null) animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             SetPhase(Phase.Stowed);
         }
@@ -350,6 +489,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         presented = -1;
         inputReady = false;
         charging = false;
+        guardHeld = false;
+        previousGuard = false;
+        nextParryAllowedAt = 0;
         offlineHitstopUntil = 0;
         if (animator != null) animator.speed = 1f;
         ResetBladeSweep();
@@ -646,21 +788,27 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         foreach (var entry in sampleTargets)
         {
-            if (CombatDamageResolver.TryResolveHit(entry.Value, transform, damage, out float applied))
+            if (CombatDamageResolver.TryResolveMeleeHit(entry.Value, transform, damage,
+                out float applied, out CombatDefenseResult defense))
             {
                 swingTargets.Add(entry.Key);
-                BeginStrikeHitstop();
                 Vector3 point = entry.Value.HurtboxCollider.ClosestPoint(sword.position);
                 Vector3 direction = (entry.Key.position - transform.position).normalized;
                 float strength = Current == Phase.Heavy || Current == Phase.HeavyRepeat ? 1f : Current == Phase.Light3 ? 0.7f : 0.45f;
-                CombatHealth victim = entry.Key.GetComponent<CombatHealth>();
-                if (victim != null) victim.ReceiveImpact(direction, strength);
-                if (IsSpawned) ImpactPresentationRpc(point, direction, strength);
-                else PresentImpact(point, direction, strength);
+                if (defense == CombatDefenseResult.Parry) ReceiveParryRebound(-direction);
+                else if (defense == CombatDefenseResult.Block) BeginDefensiveHitstop(0.06f);
+                else BeginStrikeHitstop();
+                if (applied > 0f)
+                {
+                    CombatHealth victim = entry.Key.GetComponent<CombatHealth>();
+                    if (victim != null) victim.ReceiveImpact(direction, strength);
+                    if (IsSpawned) ImpactPresentationRpc(point, direction, strength);
+                    else PresentImpact(point, direction, strength);
+                }
                 diagnosticHits++;
                 if (assisted) diagnosticAssistHits++;
                 if (!AttackActive) diagnosticOutsideHits++;
-                diagnosticLast = $"{(assisted ? "Assist" : "Blade")} {entry.Key.name}: {entry.Value.BodyRegion}, {applied:F2} damage";
+                diagnosticLast = $"{(assisted ? "Assist" : "Blade")} {entry.Key.name}: {entry.Value.BodyRegion}, {defense}, {applied:F2} damage";
                 diagnosticDamage = applied;
                 diagnosticDamageTime = Time.unscaledTime;
                 diagnosticDamagePoint = entry.Value.transform.position;
@@ -858,6 +1006,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (!input.isActiveAndEnabled || !input.inputIsActive ||
             input.currentActionMap == null || input.currentActionMap.name != "Gameplay")
         {
+            if (inputReady && previousGuard) Request(4);
+            previousGuard = false;
             inputReady = false;
             charging = false;
             return;
@@ -866,16 +1016,21 @@ public sealed class PlayerCombat : NetworkBehaviour
         // Only paired devices: no Keyboard.current / Gamepad.current.
         bool attack = false;
         bool draw = false;
+        bool guard = false;
         foreach (InputDevice device in input.devices)
         {
             if (device is Keyboard keyboard)
                 draw |= keyboard.rKey.isPressed;
             else if (device is Mouse mouse && Cursor.lockState == CursorLockMode.Locked)
+            {
                 attack |= mouse.leftButton.isPressed;
+                guard |= mouse.rightButton.isPressed;
+            }
             else if (device is Gamepad pad)
             {
                 draw |= pad.dpad.up.isPressed;
                 attack |= pad.rightTrigger.isPressed;
+                guard |= pad.leftTrigger.isPressed;
             }
         }
 
@@ -883,11 +1038,14 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             previousAttack = attack;
             previousDraw = draw;
+            previousGuard = guard;
             inputReady = true;
             return;
         }
 
-        if ((!IsBusy || CanBufferAttack) && CanStart())
+        if (guard && !previousGuard) Request(3);
+        else if (!guard && previousGuard) Request(4);
+        if (!guard && !IsDefense(Current) && (!IsBusy || CanBufferAttack) && CanStart())
         {
             if (!IsBusy && draw && !previousDraw)
             {
@@ -918,6 +1076,7 @@ public sealed class PlayerCombat : NetworkBehaviour
 
         previousAttack = attack;
         previousDraw = draw;
+        previousGuard = guard;
     }
 
     private void Request(byte action)
@@ -936,7 +1095,35 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void Accept(byte action)
     {
-        if (action > 2 || !CanStart())
+        if (action == 4)
+        {
+            guardHeld = false;
+            if (Current == Phase.BlockIdle || Current == Phase.BlockEnter)
+                SetPhase(Phase.BlockExit);
+            return;
+        }
+        if (action == 3)
+        {
+            if (!CanStart()) return;
+            if (IsDefense(Current) && Current != Phase.BlockExit)
+            {
+                guardHeld = true;
+                return;
+            }
+            if (!CanInterruptForDefense()) return;
+            guardHeld = true;
+            if (Current == Phase.Stowed)
+                SetPhase(Phase.Drawing);
+            else if (CombatClock < nextParryAllowedAt)
+                SetPhase(Phase.BlockEnter);
+            else
+            {
+                nextParryAllowedAt = CombatClock + parryRearmSeconds;
+                SetPhase(Phase.Parry);
+            }
+            return;
+        }
+        if (action > 2 || !CanStart() || guardHeld || IsDefense(Current))
             return;
         if (IsBusy)
         {
@@ -978,6 +1165,12 @@ public sealed class PlayerCombat : NetworkBehaviour
             case Phase.Recovery2: remaining = 0.7f; break;
             case Phase.ExitCombat: remaining = 0.6f; break;
             case Phase.Ready: remaining = Mathf.Max(1f, combatReadyTimeoutSeconds); break;
+            case Phase.Parry: remaining = parryWindowSeconds; break;
+            case Phase.BlockEnter: remaining = 0.167f; break;
+            case Phase.BlockIdle: remaining = 0f; break;
+            case Phase.BlockExit: remaining = 0.233f; break;
+            case Phase.BlockReaction: remaining = 0.433f; break;
+            case Phase.ParryReaction: remaining = 0.4f; break;
             default: remaining = 0f; break;
         }
         phaseDuration = remaining;
@@ -996,6 +1189,11 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (remaining <= 0f) SetPhase(Phase.ExitCombat);
             return;
         }
+        if (Current == Phase.BlockIdle)
+        {
+            if (!guardHeld) SetPhase(Phase.BlockExit);
+            return;
+        }
         if (!IsBusy)
             return;
         remaining -= Time.deltaTime * CombinedImpactRate * (IsStrikePhase ? StrikeRate(PhaseFrame) : 1f);
@@ -1004,7 +1202,12 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         switch (Current)
         {
-            case Phase.Drawing: SetPhase(Phase.Relaxed); break;
+            case Phase.Drawing: SetPhase(guardHeld ? Phase.BlockEnter : Phase.Relaxed); break;
+            case Phase.Parry: SetPhase(guardHeld ? Phase.BlockEnter : Phase.BlockExit); break;
+            case Phase.BlockEnter: SetPhase(guardHeld ? Phase.BlockIdle : Phase.BlockExit); break;
+            case Phase.BlockExit: SetPhase(Phase.Ready); break;
+            case Phase.BlockReaction:
+            case Phase.ParryReaction: SetPhase(guardHeld ? Phase.BlockIdle : Phase.BlockExit); break;
             case Phase.Stowing: SetPhase(Phase.Stowed); break;
             case Phase.QuickLight: SetPhase(Phase.Light); break;
             case Phase.QuickHeavy: SetPhase(Phase.Heavy); break;
@@ -1108,7 +1311,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         animator.ResetTrigger("DrawWeapon");
         animator.ResetTrigger("QuickDraw");
         animator.ResetTrigger("StowWeapon");
-        if (handlingLayer >= 0 && !Handling)
+        if (handlingLayer >= 0 && !Handling && !IsDefense(Current))
         {
             if (MovementCommitted)
             {
@@ -1131,6 +1334,18 @@ public sealed class PlayerCombat : NetworkBehaviour
             if (handlingLayer >= 0)
                 FadeHandling(0f, 0.12f);
             BlendLocomotion(RelaxedState, 0.38f);
+            return;
+        }
+        if (IsDefense(Current) && handlingLayer >= 0)
+        {
+            expectedAttackState = 0;
+            FadeHandling(1f, Current == Phase.Parry ? 0.04f : 0.10f);
+            BlendLocomotion(ReadyState, 0.16f);
+            int overlayState = Animator.StringToHash("Weapon Handling." + Current);
+            if (handlingWeight > 0.001f)
+                animator.CrossFadeInFixedTime(overlayState, 0.10f, handlingLayer, 0f);
+            else
+                animator.Play(overlayState, handlingLayer, 0f);
             return;
         }
         if (Handling && handlingLayer >= 0)
