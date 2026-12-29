@@ -39,6 +39,9 @@ public class PlayerMovement : MonoBehaviour
     private float locomotionTarget;
     private float locomotionRate;
     private Vector3 locomotionDirection;
+    [SerializeField, Min(0.01f)] private float combatDirectionSmoothTime = 0.12f;
+    private Vector3 combatVelocityResponse;
+    private bool combatDirectionTracking;
 
     private void ResetLocomotionResponse()
     {
@@ -49,6 +52,8 @@ public class PlayerMovement : MonoBehaviour
         locomotionTarget = 0f;
         locomotionRate = 0f;
         locomotionDirection = Vector3.zero;
+        combatVelocityResponse = Vector3.zero;
+        combatDirectionTracking = false;
     }
 
     [Header("Combat Movement")]
@@ -793,6 +798,36 @@ public class PlayerMovement : MonoBehaviour
             locomotionTarget = locomotionSpeed;
             locomotionRate = Mathf.Max(speed, 0.1f) / Mathf.Max(0.01f, jogAccelerationTime);
             locomotionDirection = planarVelocity.normalized;
+        }
+        // Blend actual planar velocity, not just the animation. Opposite
+        // directions pass through zero instead of instantly reversing.
+        if (CombatMovementActive && !movementLocked && !jumpedThisFrame)
+        {
+            if (!combatDirectionTracking)
+            {
+                combatVelocityResponse = HorizontalVelocity;
+                combatVelocityResponse.y = 0f;
+                combatDirectionTracking = true;
+            }
+            if (direction.sqrMagnitude > 0.0001f)
+            {
+                combatVelocityResponse = Vector3.Lerp(combatVelocityResponse, planarVelocity,
+                    1f - Mathf.Exp(-deltaTime / combatDirectionSmoothTime));
+                planarVelocity = combatVelocityResponse;
+            }
+            else
+            {
+                // Preserve the existing stopping envelope without redirecting
+                // the residual velocity toward the last requested direction.
+                planarVelocity = combatVelocityResponse.normalized *
+                    Mathf.Min(combatVelocityResponse.magnitude, planarVelocity.magnitude);
+                combatVelocityResponse = planarVelocity;
+            }
+        }
+        else
+        {
+            combatDirectionTracking = false;
+            combatVelocityResponse = Vector3.zero;
         }
         Vector3 velocity = planarVelocity;
         velocity.y = verticalVelocity;

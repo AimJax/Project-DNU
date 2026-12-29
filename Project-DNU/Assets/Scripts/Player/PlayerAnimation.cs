@@ -291,7 +291,9 @@ public class PlayerAnimation : NetworkBehaviour
             blend = grounded ? networkCombatMove.Value : Vector2.zero;
         }
         animator.SetBool(InCombatHash, combat != null && combat.InCombat);
-        float combatDamping = grounded ? groundedLocomotionDamping : dampingTime;
+        // Local velocity is already direction-smoothed by movement. Remote
+        // snapshots need a little more interpolation between network updates.
+        float combatDamping = grounded ? (localPlayer ? 0.06f : 0.09f) : dampingTime;
         animator.SetFloat(CombatMoveXHash, blend.x, combatDamping, Time.deltaTime);
         animator.SetFloat(CombatMoveYHash, blend.y, combatDamping, Time.deltaTime);
     }
