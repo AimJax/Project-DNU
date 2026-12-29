@@ -37,6 +37,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     private bool guardClassifying, guardHoldSent;
     private double pendingParryUntil;
     [Header("Evasion")]
+    [SerializeField, Min(0f)] private float rollEntryBlendSeconds = 0.15f;
+    [SerializeField, Min(0f)] private float rollCancelBlendSeconds = 0.12f;
     [SerializeField, Min(0.1f)] private float quickstepDistance = 1.5f;
     [SerializeField, Min(0.1f)] private float extendedDodgeRollDistance = 4f;
     [SerializeField, Range(0.05f, 0.5f)] private float dodgeBufferSeconds = 0.25f;
@@ -1519,6 +1521,15 @@ public sealed class PlayerCombat : NetworkBehaviour
         presented = (int)Current;
         attackPresentationElapsed = 0f;
 
+        // Blend presentation only; authoritative dodge timing is unchanged.
+        bool rollFromCommittedPose = IsDodgePhase(previous) ||
+            previous == Phase.Light || previous == Phase.Light2 || previous == Phase.Light3 ||
+            previous == Phase.Heavy || previous == Phase.HeavyRepeat ||
+            previous == Phase.Recovery || previous == Phase.Recovery2;
+        float dodgeEntryBlend = IsDodgeRoll
+            ? (rollFromCommittedPose ? rollCancelBlendSeconds : rollEntryBlendSeconds)
+            : (IsDodgePhase(previous) ? 0.10f : 0.08f);
+
         animator.SetBool("WeaponDrawn", WeaponDrawn);
         animator.SetBool("InCombat", InCombat);
         animator.SetInteger("AttackIndex", 0);
@@ -1537,7 +1548,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             }
             else
             {
-                FadeHandling(0f, IsDodging ? 0.08f : previous == Phase.ExitCombat ? 0.32f : lastHandlingPhase == Phase.Drawing ? 0.22f : 0.25f);
+                FadeHandling(0f, IsDodging ? (IsDodgeRoll ? dodgeEntryBlend : 0.08f) : previous == Phase.ExitCombat ? 0.32f : lastHandlingPhase == Phase.Drawing ? 0.22f : 0.25f);
             }
         }
         // Disengagement uses one continuous base-layer pose blend. Do not
@@ -1557,7 +1568,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             lastHandlingPhase = Current;
             int dodgeState = Animator.StringToHash("Base Layer.ShortswordCombat." + Current);
             if (animator.HasState(0, dodgeState))
-                animator.CrossFadeInFixedTime(dodgeState, IsDodgePhase(previous) ? 0.10f : 0.08f, 0, 0f);
+                animator.CrossFadeInFixedTime(dodgeState, dodgeEntryBlend, 0, 0f);
             else Debug.LogError("[Combat] Missing dodge Animator state: " + Current, this);
             return;
         }
