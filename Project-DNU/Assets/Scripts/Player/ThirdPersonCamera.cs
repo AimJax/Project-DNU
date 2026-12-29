@@ -47,6 +47,10 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private float yaw;
     private float pitch = 15f;
+    [SerializeField, Min(0f)] private float lockShoulderOffset = 0.85f;
+    [SerializeField, Range(0f, 60f)] private float lockMinimumPitch = 25f;
+    private float lockFramingWeight;
+    private float lockFramingVelocity;
     private float yawVelocity;
     private float pitchVelocity;
     private float currentLookMultiplier = 1f;
@@ -101,6 +105,8 @@ public class ThirdPersonCamera : MonoBehaviour
         stickSwitchArmed = true;
         yawVelocity = 0f;
         pitchVelocity = 0f;
+        lockFramingWeight = 0f;
+        lockFramingVelocity = 0f;
     }
 
     private void UpdateCursorState()
@@ -175,7 +181,7 @@ public class ThirdPersonCamera : MonoBehaviour
     private void RefreshCandidates()
     {
         candidates.Clear();
-        CombatHealth[] found = FindObjectsByType<CombatHealth>(FindObjectsSortMode.None);
+        CombatHealth[] found = FindObjectsByType<CombatHealth>();
         foreach (CombatHealth candidate in found)
         {
             if (IsTargetEligible(candidate, lockRange) && HasLineOfSight(candidate))
@@ -297,6 +303,8 @@ public class ThirdPersonCamera : MonoBehaviour
         UpdateCameraHeight();
         ValidateTarget();
         ProcessTargetInput(lookInput, usingGamepad);
+        lockFramingWeight = Mathf.SmoothDamp(lockFramingWeight,
+            lockedTarget != null ? 1f : 0f, ref lockFramingVelocity, 0.18f);
 
         if (lockedTarget != null)
         {
@@ -308,7 +316,7 @@ public class ThirdPersonCamera : MonoBehaviour
                 float horizontal = new Vector2(toEnemy.x, toEnemy.z).magnitude;
                 float wantedPitch = -Mathf.Atan2(toEnemy.y, horizontal) * Mathf.Rad2Deg;
                 yaw = Mathf.SmoothDampAngle(yaw, wantedYaw, ref yawVelocity, lockYawSmoothTime);
-                pitch = Mathf.SmoothDampAngle(pitch, Mathf.Clamp(wantedPitch, minPitch, maxPitch),
+                pitch = Mathf.SmoothDampAngle(pitch, Mathf.Clamp(Mathf.Max(wantedPitch, lockMinimumPitch), minPitch, maxPitch),
                     ref pitchVelocity, lockPitchSmoothTime);
             }
         }
@@ -334,13 +342,24 @@ public class ThirdPersonCamera : MonoBehaviour
         pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
         Vector3 pivotPosition = target.position + Vector3.up * currentTargetHeight;
-        Vector3 direction = rotation * Vector3.back;
-        float actualDistance = distance;
+        // Offset the camera rather than the target marker. Cast along the entire
+        // offset path so shoulder framing cannot push the camera through walls.
+        Vector3 cameraOffset = rotation * Vector3.back * distance +
+            rotation * Vector3.right * (lockShoulderOffset * lockFramingWeight);
+        float desiredDistance = cameraOffset.magnitude;
+        Vector3 direction = cameraOffset / Mathf.Max(0.001f, desiredDistance);
+        float actualDistance = desiredDistance;
         if (Physics.SphereCast(pivotPosition, collisionRadius, direction,
-            out RaycastHit hit, distance, collisionMask, QueryTriggerInteraction.Ignore))
+            out RaycastHit hit, desiredDistance, collisionMask, QueryTriggerInteraction.Ignore))
             actualDistance = Mathf.Max(0.1f, hit.distance - 0.05f);
 
         transform.position = pivotPosition + direction * actualDistance;
+        if (lockedTarget != null)
+        {
+            Vector3 aim = AimPoint(lockedTarget) - transform.position;
+            if (aim.sqrMagnitude > 0.001f)
+                rotation = Quaternion.Slerp(rotation, Quaternion.LookRotation(aim, Vector3.up), lockFramingWeight);
+        }
         float impulse = combat != null ? combat.CameraImpact : 0f;
         transform.rotation = rotation * Quaternion.Euler(
             -1.4f * impulse, 0.65f * impulse * Mathf.Sin(Time.unscaledTime * 70f), 0f);
