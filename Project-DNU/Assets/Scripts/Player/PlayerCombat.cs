@@ -1558,7 +1558,12 @@ public sealed class PlayerCombat : NetworkBehaviour
         animator.ResetTrigger("StowWeapon");
         if (handlingLayer >= 0 && !Handling && !IsDefense(Current))
         {
-            if (MovementCommitted && !IsDodging)
+            if (MovementCommitted && !IsDodging && IsDefense(previous) && IsStrikePhase)
+            {
+                // Blend the visible guard pose into the strike instead of dropping the overlay.
+                FadeHandling(0f, 0.12f);
+            }
+            else if (MovementCommitted && !IsDodging)
             {
                 // Never let the handling overlay override a committed attack.
                 handlingWeight = 0f;
@@ -1601,9 +1606,13 @@ public sealed class PlayerCombat : NetworkBehaviour
                 previous == Phase.HeavyRepeat || previous == Phase.Recovery ||
                 previous == Phase.Recovery2;
             bool enteringParry = Current == Phase.Parry;
-            float poseBlend = enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.10f;
+            bool returningToGuard = Current == Phase.BlockEnter &&
+                (fromAttack || previous == Phase.Ready);
+            float poseBlend = returningToGuard ? 0.16f :
+                enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.10f;
             FadeHandling(1f, poseBlend);
-            BlendLocomotion(ReadyState, enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
+            BlendLocomotion(ReadyState, returningToGuard ? 0.16f :
+                enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
             int overlayState = Animator.StringToHash("Weapon Handling." + Current);
             if (handlingWeight > 0.001f)
                 animator.CrossFadeInFixedTime(overlayState, enteringParry ? 0.06f : 0.10f, handlingLayer, 0f);
@@ -1659,7 +1668,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 (previous == Phase.QuickLight && Current == Phase.Light) ||
                 (previous == Phase.QuickHeavy && Current == Phase.Heavy);
             if (!authoredLink)
-                blend = heavy ? 0.18f : 0.12f;
+                blend = IsDefense(previous) ? 0.12f : heavy ? 0.18f : 0.12f;
         }
         else if (Current == Phase.Ready)
             blend = 0.14f;
