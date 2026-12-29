@@ -129,14 +129,13 @@ public class NetworkDoor :
         ulong clientId =
             rpcParams.Receive.SenderClientId;
 
-        if (!NetworkManager.ConnectedClients.TryGetValue(
-            clientId, out var client))
+        if (!InteractionSecurity.TryValidateSender(
+            NetworkManager,
+            clientId,
+            out NetworkObject playerObject))
             return;
 
-        if (client.PlayerObject == null)
-            return;
-
-        if (!CanInteract(client.PlayerObject.transform))
+        if (!CanInteract(playerObject.transform))
             return;
 
         if (Time.time < nextInteractionTime)

@@ -112,9 +112,20 @@ public class NetworkItemPickup :
             return false;
         }
 
+        if (PlayerInteraction.OnlineSession &&
+            (!IsSpawned || !IsServer ||
+             !inventory.IsSpawned))
+            return false;
+
         if (!inventory.AddItem(item, quantity))
         {
-            Debug.Log("Inventory is full.");
+            Debug.LogWarning(
+                $"[DNU Pickup] Pickup rejected: " +
+                $"{item.itemName} x{quantity}. " +
+                "Check inventory capacity or item configuration.",
+                this
+            );
+
             return false;
         }
 
@@ -152,13 +163,12 @@ public class NetworkItemPickup :
         ulong clientId =
             rpcParams.Receive.SenderClientId;
 
-        if (!NetworkManager.ConnectedClients.TryGetValue(
-            clientId, out var client))
+        if (!InteractionSecurity.TryValidateSender(
+            NetworkManager,
+            clientId,
+            out NetworkObject playerObject))
             return;
 
-        if (client.PlayerObject == null)
-            return;
-
-        TryCollect(client.PlayerObject.gameObject);
+        TryCollect(playerObject.gameObject);
     }
 }

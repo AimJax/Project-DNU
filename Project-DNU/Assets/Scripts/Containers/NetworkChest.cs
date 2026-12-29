@@ -178,6 +178,7 @@ public class NetworkChest :
         if (PlayerInteraction.OnlineSession)
         {
             if (!IsSpawned ||
+                !IsClient ||
                 string.IsNullOrWhiteSpace(item.itemID))
                 return false;
 
@@ -206,8 +207,10 @@ public class NetworkChest :
         );
     }
 
-    [Rpc(SendTo.Server,
-        InvokePermission = RpcInvokePermission.Everyone)]
+    [Rpc(
+        SendTo.Server,
+        InvokePermission = RpcInvokePermission.Everyone
+    )]
     private void RequestTransferRpc(
         ulong stackID,
         FixedString64Bytes itemID,
@@ -215,30 +218,21 @@ public class NetworkChest :
         bool taking,
         RpcParams rpcParams = default)
     {
-        if (!IsServer ||
-            !IsSpawned ||
-            stackID == 0 ||
-            quantity <= 0 ||
-            itemID.Length == 0)
+        if (!IsServer || !IsSpawned)
             return;
 
         ulong senderID =
             rpcParams.Receive.SenderClientId;
 
-        if (NetworkManager == null)
-            return;
-
-        if (!NetworkManager.ConnectedClients.TryGetValue(
+        if (!InteractionSecurity.TryValidateSender(
+            NetworkManager,
             senderID,
-            out var client))
+            out NetworkObject playerObject))
             return;
 
-        NetworkObject playerObject =
-            client.PlayerObject;
-
-        if (playerObject == null ||
-            !playerObject.IsSpawned ||
-            playerObject.OwnerClientId != senderID)
+        if (stackID == 0 ||
+            quantity <= 0 ||
+            itemID.Length == 0)
             return;
 
         if (!CanInteract(playerObject.transform))
