@@ -104,12 +104,13 @@ public sealed class CombatHealth : NetworkBehaviour
     {
         if (!CanModifyHealth()) return;
         Vector3 local = attackerRoot != null ? transform.InverseTransformDirection(attackerRoot.position - transform.position) : Vector3.forward;
-        // The front/back clip names refer to the incoming hit direction.
+        // Flinches use the incoming hit direction; falls use the landing pose.
+        // A frontal strike sends the character onto their back, and vice versa.
         bool fromBack = local.z < 0f;
         CombatReaction reaction;
-        if (IsDead) reaction = fromBack ? CombatReaction.DeathBack : CombatReaction.DeathFront;
+        if (IsDead) reaction = fromBack ? CombatReaction.DeathFront : CombatReaction.DeathBack;
         else if (blocked) return;
-        else if (baseDamage >= 40f && wasBroken) reaction = fromBack ? CombatReaction.KnockdownBack : CombatReaction.KnockdownFront;
+        else if (baseDamage >= 40f && wasBroken) reaction = fromBack ? CombatReaction.KnockdownFront : CombatReaction.KnockdownBack;
         else if (IsPostureBroken) return; // The guard-break animation has priority.
         else if (baseDamage >= 40f) reaction = CombatReaction.HeavyStagger;
         else if (Mathf.Abs(local.x) > Mathf.Abs(local.z))
