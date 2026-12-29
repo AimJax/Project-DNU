@@ -592,7 +592,7 @@ public class PlayerMovement : MonoBehaviour
 
         groundingInitialized = true;
 
-        bool combatRequested = (combat != null && combat.InCombat) || IsLockedOn;
+        bool combatRequested = combat != null && (combat.InCombat || (combat.WeaponDrawn && IsLockedOn));
         bool combatBusy = combat != null && combat.IsBusy;
         bool weaponDrawn = combat != null && combat.WeaponDrawn;
 
@@ -694,7 +694,7 @@ public class PlayerMovement : MonoBehaviour
             speed = CombatMoveSpeed * CombatDirectionalScale(input) *
                 (combat != null ? combat.GuardMovementMultiplier : 1f);
 
-        Vector3 lockFacing = LockFacingDirection();
+        Vector3 lockFacing = combat != null && (combat.WeaponDrawn || combat.AttackTurnSpeed > 0f) ? LockFacingDirection() : Vector3.zero;
         Vector3 facing = lockFacing.sqrMagnitude > 0.001f ? lockFacing :
             (CombatMovementActive ? forward : direction);
         Vector3 turnForward = lockFacing.sqrMagnitude > 0.001f ? lockFacing : forward;
@@ -702,7 +702,7 @@ public class PlayerMovement : MonoBehaviour
         float attackTurn = combat != null && movementLocked && !recovering &&
             !IsPostureTransitioning && fullyStanding && wasGrounded ? combat.AttackTurnSpeed : 0f;
         bool authoredTurn = combat != null && combat.UpdateStationaryTurn(turnForward,
-            !IsLockedOn && !movementLocked && fullyStanding && wasGrounded && input.sqrMagnitude <= 0.01f &&
+            lockFacing.sqrMagnitude <= 0.001f && !movementLocked && fullyStanding && wasGrounded && input.sqrMagnitude <= 0.01f &&
             locomotionSpeed <= 0.08f && HorizontalSpeed <= 0.08f, deltaTime);
         if (attackTurn > 0f && turnForward.sqrMagnitude > 0.01f)
         {
