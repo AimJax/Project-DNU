@@ -140,16 +140,13 @@ public sealed class PlayerCombat : NetworkBehaviour
     }
 
     [Header("Defense")]
-    [SerializeField, Range(0.05f, 0.3f)] private float parryWindowSeconds = 0.167f;
-    [SerializeField, Range(0.1f, 1f)] private float parryRearmSeconds = 0.35f;
+    [SerializeField, Range(0.05f, 0.3f)] private float parryWindowSeconds = 0.22f;
+    [SerializeField, Range(0.1f, 1f)] private float parryRearmSeconds = 0.28f;
     [SerializeField, Range(45f, 180f)] private float defenseArcDegrees = 120f;
     [SerializeField, Range(0f, 1f)] private float blockDamageReduction = 1f;
     [SerializeField, Range(0.1f, 1f)] private float guardMovementMultiplier = 0.6f;
     [SerializeField] private AudioClip blockClashOverride, parryClashOverride;
     private AudioClip defaultBlockClash, defaultParryClash;
-    private const float GuardHoldThreshold = 0.10f;
-    private float guardPressedAt;
-    private bool guardClassifying, guardHoldSent;
     private double pendingParryUntil;
     [Header("Evasion")]
     [SerializeField, Min(0f)] private float rollEntryBlendSeconds = 0.15f;
@@ -244,6 +241,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             if (!TrySpendStamina(parryStaminaCost)) return CombatDefenseResult.None;
             SetPhase(Phase.ParryReaction);
+            nextParryAllowedAt = CombatClock; // Successful deflections can chain.
             EmitDefenseFeedback(true);
             return CombatDefenseResult.Parry;
         }
@@ -292,7 +290,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void PresentDefenseFeedback(bool parry)
     {
         impactLocalStart = Time.unscaledTime;
-        impactStrength = parry ? 0.65f : 0.25f;
+        impactStrength = parry ? 0.9f : 0.25f;
         if (Application.isBatchMode) return;
         AudioClip clip = parry ? parryClashOverride : blockClashOverride;
         if (clip == null)
@@ -830,7 +828,6 @@ public sealed class PlayerCombat : NetworkBehaviour
         guardHeld = false;
         previousGuard = false;
         guardComboUntil = 0;
-        guardClassifying = guardHoldSent = false;
         pendingParryUntil = 0;
         bufferedDodge = 0;
         offlineDodgeDirection = Vector3.zero;
@@ -1439,9 +1436,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (!input.isActiveAndEnabled || !input.inputIsActive ||
             input.currentActionMap == null || input.currentActionMap.name != "Gameplay")
         {
-            if (inputReady && guardHoldSent) Request(4);
-            guardClassifying = guardHoldSent = false;
-            previousGuard = false;
+            if (inputReady && previousGuard) Request(4);
+                previousGuard = false;
             inputReady = false;
             charging = false;
             return;
@@ -1473,29 +1469,13 @@ public sealed class PlayerCombat : NetworkBehaviour
             previousAttack = attack;
             previousDraw = draw;
             previousGuard = guard;
-            guardClassifying = guardHoldSent = false;
-            inputReady = true;
+                inputReady = true;
             return;
         }
 
-        if (guard && !previousGuard)
-        {
-            guardPressedAt = Time.unscaledTime;
-            guardClassifying = true;
-            guardHoldSent = false;
-        }
-        if (guard && guardClassifying && !guardHoldSent &&
-            Time.unscaledTime - guardPressedAt >= GuardHoldThreshold)
-        {
-            guardHoldSent = true;
-            Request(5);
-        }
-        if (!guard && previousGuard && guardClassifying)
-        {
-            if (guardHoldSent) Request(4);
-            else Request(3);
-            guardClassifying = guardHoldSent = false;
-        }
+        // Press opens the deflection window immediately; release only ends held guard.
+        if (guard && !previousGuard) Request(3);
+        if (!guard && previousGuard) Request(4);
         if (dodgeStepAction == null) dodgeStepAction = input.actions.FindAction("Gameplay/Crouch", false);
         if (dodgeRollAction == null) dodgeRollAction = input.actions.FindAction("Gameplay/Jump", false);
         bool rollPressed = dodgeRollAction != null && dodgeRollAction.WasPressedThisFrame();
@@ -1615,6 +1595,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (action == 4)
         {
             guardHeld = false;
+            pendingParryUntil = 0;
             guardComboUntil = 0;
             if (Current == Phase.BlockIdle || Current == Phase.BlockEnter)
                 SetPhase(Phase.BlockExit);
@@ -1622,28 +1603,19 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         if (action == 3 || action == 5)
         {
-            // Preserve held-block intent during a break, but do not activate it
-            // until the vulnerability window has ended.
-            if (action == 5 && (ReactionActive || IsGuardBrokenPhase || (health != null && health.IsPostureBroken)))
+            guardHeld = true;
+            if (!CanStart()) return;
+            if (Current == Phase.QuickHeavy || Current == Phase.Heavy || Current == Phase.HeavyRepeat)
+                attackOverridesGuard = true;
+            if (action == 3 && CanBeginParryFromPhase())
             {
-                guardHeld = true;
+                TryBeginParry();
                 return;
             }
-            if (!CanStart()) return;
-            if (action == 5)
-            {
-                guardHeld = true;
-                pendingParryUntil = 0;
-                // A hold requested during a heavy must not cancel its windup
-                // or bypass the heavy-specific follow-through window.
-                if (Current == Phase.QuickHeavy || Current == Phase.Heavy || Current == Phase.HeavyRepeat)
-                    attackOverridesGuard = true;
+            if (action == 3 && (IsDodging || IsStrikePhase || Current == Phase.Recovery || Current == Phase.Recovery2))
+                pendingParryUntil = CombatClock + 0.12;
+            else if (!IsDefense(Current))
                 TryBeginGuard();
-            }
-            else if (CanInterruptForDefense())
-                TryBeginParry();
-            else if (IsDodging || IsStrikePhase || Current == Phase.Recovery || Current == Phase.Recovery2)
-                pendingParryUntil = CombatClock + 0.20;
             return;
         }
         if (action > 2 || !CanStart()) return;
@@ -1725,16 +1697,25 @@ public sealed class PlayerCombat : NetworkBehaviour
         else SetPhase(Phase.BlockEnter);
     }
 
+    private bool CanBeginParryFromPhase() =>
+        Current == Phase.BlockEnter || Current == Phase.BlockIdle ||
+        Current == Phase.BlockReaction || Current == Phase.ParryReaction ||
+        CanInterruptForDefense();
+
     private void TryBeginParry()
     {
         pendingParryUntil = 0;
-        if (!CanStart() || !CanInterruptForDefense()) return;
+        if (!CanStart() || !CanBeginParryFromPhase()) return;
         if (Current == Phase.Stowed)
         {
             SetPhase(Phase.Drawing);
             return;
         }
-        if (CombatClock < nextParryAllowedAt || CurrentStamina < parryStaminaCost) return;
+        if (CombatClock < nextParryAllowedAt || CurrentStamina < parryStaminaCost)
+        {
+            if (guardHeld && !IsDefense(Current)) TryBeginGuard();
+            return;
+        }
         nextParryAllowedAt = CombatClock + parryRearmSeconds;
         SetPhase(Phase.Parry);
     }
@@ -1840,19 +1821,19 @@ public sealed class PlayerCombat : NetworkBehaviour
             }
             return;
         }
-        if (guardHeld && !attackOverridesGuard && CanInterruptForDefense() && CanStart())
-        {
-            TryBeginGuard();
-            return;
-        }
         if (pendingParryUntil > 0)
         {
             if (CombatClock > pendingParryUntil) pendingParryUntil = 0;
-            else if (CanInterruptForDefense() && CanStart())
+            else if (CanBeginParryFromPhase() && CanStart())
             {
                 TryBeginParry();
                 return;
             }
+        }
+        if (guardHeld && !attackOverridesGuard && !IsDefense(Current) && CanInterruptForDefense() && CanStart())
+        {
+            TryBeginGuard();
+            return;
         }
         if (Current == Phase.Ready)
         {
@@ -1867,7 +1848,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         if (!IsBusy)
             return;
-        remaining -= Time.deltaTime * CombinedImpactRate * (IsStrikePhase ? StrikeRate(PhaseFrame) : 1f);
+        remaining -= Current == Phase.Parry ? Time.unscaledDeltaTime : Time.deltaTime * CombinedImpactRate * (IsStrikePhase ? StrikeRate(PhaseFrame) : 1f);
         if (queuedAttack != 0 && TryExecuteQueuedAttack()) return;
         if (remaining > 0f)
             return;
@@ -1875,7 +1856,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             case Phase.Drawing:
             case Phase.GuardQuickDraw: SetPhase(guardHeld ? Phase.BlockEnter : Phase.Relaxed); break;
-            case Phase.Parry: SetPhase(guardHeld ? Phase.BlockEnter : Phase.BlockExit); break;
+            case Phase.Parry: SetPhase(guardHeld ? Phase.BlockIdle : Phase.BlockExit); break;
             case Phase.BlockEnter: SetPhase(guardHeld ? Phase.BlockIdle : Phase.BlockExit); break;
             case Phase.BlockExit: SetPhase(Phase.Ready); break;
             case Phase.BlockReaction:
@@ -2103,7 +2084,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 (Current == Phase.BlockEnter && (fromAttack || previous == Phase.Ready));
             bool fromHeavy = previous == Phase.Heavy || previous == Phase.HeavyRepeat;
             float poseBlend = returningToGuard ? (fromHeavy ? 0.20f : 0.16f) :
-                enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.10f;
+                enteringParry ? 0.045f : 0.10f;
             if (fromReaction) poseBlend = reactionBlend;
             FadeHandling(1f, poseBlend);
             if (fromReaction)
@@ -2113,7 +2094,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                     enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
             int overlayState = Animator.StringToHash("Weapon Handling." + Current);
             if (handlingWeight > 0.001f)
-                animator.CrossFadeInFixedTime(overlayState, enteringParry ? 0.06f : 0.10f, handlingLayer, 0f);
+                animator.CrossFadeInFixedTime(overlayState, enteringParry ? 0.035f : 0.10f, handlingLayer, 0f);
             else
                 animator.Play(overlayState, handlingLayer, 0f);
             return;
