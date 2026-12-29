@@ -322,6 +322,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private bool remoteDiagnosticActive, remoteBladeReady;
     private Vector3 remoteBladeBase, remoteBladeTip;
     private bool remoteBladeValid;
+    private float remoteDiagnosticReceivedAt = -1f;
     private string diagnosticLast = "No hit yet";
     private float diagnosticDamageTime;
     private Vector3 diagnosticDamagePoint;
@@ -663,6 +664,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        remoteBladeValid = false;
+        remoteDiagnosticReceivedAt = -1f;
         presented = -1;
         inputReady = false;
         previousGuard = false;
@@ -684,6 +687,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        remoteBladeValid = false;
+        remoteDiagnosticReceivedAt = -1f;
         offlinePhase = Phase.Stowed;
         offlineStamina = MaxStamina;
         offlineSprintExhausted = localSprintIntent = false;
@@ -1068,6 +1073,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void DiagnosticSnapshotRpc(float frame, bool active, bool ready, bool valid, Vector3 a, Vector3 b,
         int samples, int overlaps, int hits, int rejected, int outsideHits, int blocked, float animatorFrame, int assistCount)
     {
+        remoteDiagnosticReceivedAt = Time.unscaledTime;
         remoteDiagnosticFrame = frame;
         remoteDiagnosticActive = active;
         remoteBladeReady = ready;
@@ -1109,35 +1115,29 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         bool remote = IsSpawned && !IsServer;
         bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
-        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), 235), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 275 : 235), GUI.skin.box);
         GUILayout.Label("DNU — ANIMATION STRIKE DIAGNOSTICS");
         GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {(remote ? remoteBladeReady : bladeReady)} | Mask: {hurtboxMask}");
-        GUILayout.Label($"Phase: {Current} | Frame: {(remote ? remoteDiagnosticFrame : PhaseFrame):F1} | Active: {active}");
+        if (remote)
+        {
+            GUILayout.Label("Green: live local blade | Orange: server snapshot");
+            GUILayout.Label(remoteDiagnosticReceivedAt < 0f ? "Server snapshot: waiting" :
+                $"Server snapshot received {(Time.unscaledTime - remoteDiagnosticReceivedAt) * 1000f:F0} ms ago");
+        }
+        GUILayout.Label($"Phase: {Current} | {(remote ? "Server " : "")}Frame: {(remote ? remoteDiagnosticFrame : PhaseFrame):F1} | Active: {active}");
         GUILayout.Label($"Samples: {diagnosticSamples} | Overlaps: {diagnosticOverlaps} | Hits: {diagnosticHits} | Rejected: {diagnosticRejected}");
         GUILayout.Label($"Sword: {(sword != null ? sword.name : "Missing")} | Hand: {(sword != null && sword.parent == handSocket)} | Seat: {hipSeat != null}");
         GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Timer mismatch hits: {diagnosticOutsideHits}");
         GUILayout.Label($"Obstruction rejects: {diagnosticBlocked} | Assisted hits: {diagnosticAssistHits}");
         GUILayout.Label(diagnosticLast);
         GUILayout.EndArea();
-        if (remote ? remoteBladeValid : bladeReady && sword != null)
-        {
-            Vector3 a = remote ? remoteBladeBase : sword.TransformPoint(bladeBaseLocal), b = remote ? remoteBladeTip : sword.TransformPoint(bladeTipLocal);
-            Vector3 axis = (b - a).normalized;
-            Vector3 u = Vector3.Cross(axis, Vector3.up).normalized;
-            if (u.sqrMagnitude < 0.01f) u = Vector3.Cross(axis, Vector3.right).normalized;
-            Vector3 v = Vector3.Cross(axis, u);
-            Color color = active ? Color.red : Color.green;
-            DrawDiagnosticLine(cam, a, b, color);
-            for (int i = 0; i < 12; i++)
-            {
-                float t = i * Mathf.PI * 2f / 12f, n = (i + 1) * Mathf.PI * 2f / 12f;
-                Vector3 x = (u * Mathf.Cos(t) + v * Mathf.Sin(t)) * ContactRadius;
-                Vector3 y = (u * Mathf.Cos(n) + v * Mathf.Sin(n)) * ContactRadius;
-                DrawDiagnosticLine(cam, a + x, a + y, color);
-                DrawDiagnosticLine(cam, b + x, b + y, color);
-                if (i % 3 == 0) DrawDiagnosticLine(cam, a + x, b + x, color);
-            }
-        }
+        // Draw the unmodified server sample first, then the live local pose on top.
+        // These are diagnostic overlays only; EvaluateBlade remains server-authoritative.
+        if (remote && remoteBladeValid)
+            DrawDiagnosticBlade(cam, remoteBladeBase, remoteBladeTip, new Color(1f, 0.55f, 0.12f));
+        if (bladeReady && sword != null)
+            DrawDiagnosticBlade(cam, sword.TransformPoint(bladeBaseLocal), sword.TransformPoint(bladeTipLocal),
+                remote ? Color.green : active ? Color.red : Color.green);
         foreach (CombatHurtbox box in FindObjectsByType<CombatHurtbox>())
         {
             if (box.CharacterRoot == transform || box.HurtboxCollider == null || !box.HurtboxCollider.enabled) continue;
@@ -1216,6 +1216,24 @@ public sealed class PlayerCombat : NetworkBehaviour
         GUI.Label(new Rect(left, top, width, 20f), health.IsPostureBroken ? "POSTURE BROKEN" :
             $"Posture {health.PosturePressure:F0} / {health.MaxPosture:F0}");
         GUI.color = oldColor;
+    }
+
+    private void DrawDiagnosticBlade(Camera cam, Vector3 a, Vector3 b, Color color)
+    {
+        Vector3 axis = (b - a).normalized;
+        Vector3 u = Vector3.Cross(axis, Vector3.up).normalized;
+        if (u.sqrMagnitude < 0.01f) u = Vector3.Cross(axis, Vector3.right).normalized;
+        Vector3 v = Vector3.Cross(axis, u);
+        DrawDiagnosticLine(cam, a, b, color);
+        for (int i = 0; i < 12; i++)
+        {
+            float t = i * Mathf.PI * 2f / 12f, n = (i + 1) * Mathf.PI * 2f / 12f;
+            Vector3 x = (u * Mathf.Cos(t) + v * Mathf.Sin(t)) * ContactRadius;
+            Vector3 y = (u * Mathf.Cos(n) + v * Mathf.Sin(n)) * ContactRadius;
+            DrawDiagnosticLine(cam, a + x, a + y, color);
+            DrawDiagnosticLine(cam, b + x, b + y, color);
+            if (i % 3 == 0) DrawDiagnosticLine(cam, a + x, b + x, color);
+        }
     }
 
     private static void DrawDiagnosticLine(Camera cam, Vector3 a, Vector3 b, Color color)
