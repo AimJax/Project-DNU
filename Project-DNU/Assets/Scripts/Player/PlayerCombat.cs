@@ -1963,6 +1963,10 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (IsDodging) presentedDodgeSequence = DodgeSequence;
         bool initial = presented < 0;
         Phase previous = initial ? Phase.Stowed : (Phase)presented;
+        bool fromReaction = IsReactionPhase(previous);
+        CombatReaction previousReaction = fromReaction ?
+            (CombatReaction)((int)previous - (int)Phase.HitReactionFront + 1) : CombatReaction.None;
+        float reactionBlend = CombatHealth.ReactionBlendSeconds(previousReaction, CurrentReaction);
         presented = (int)Current;
         attackPresentationElapsed = 0f;
 
@@ -1984,7 +1988,12 @@ public sealed class PlayerCombat : NetworkBehaviour
         animator.ResetTrigger("StowWeapon");
         if (handlingLayer >= 0 && !Handling && !IsDefense(Current))
         {
-            if (MovementCommitted && !IsDodging && IsDefense(previous) && IsStrikePhase)
+            if (IsReactionPhase(Current))
+            {
+                // Blend out the guard/draw arm overlay together with the full-body hit pose.
+                FadeHandling(0f, Mathf.Min(0.12f, reactionBlend));
+            }
+            else if (MovementCommitted && !IsDodging && IsDefense(previous) && IsStrikePhase)
             {
                 // Blend the visible guard pose into the strike instead of dropping the overlay.
                 FadeHandling(0f, 0.12f);
@@ -2027,7 +2036,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             expectedAttackState = 0;
             int reactionState = Animator.StringToHash("Base Layer." + Current);
             if (animator.HasState(0, reactionState))
-                animator.CrossFadeInFixedTime(reactionState, 0.09f, 0, 0f);
+                animator.CrossFadeInFixedTime(reactionState, reactionBlend, 0, 0f);
             else Debug.LogError("[Combat] Missing reaction Animator state: " + Current, this);
             return;
         }
@@ -2062,9 +2071,13 @@ public sealed class PlayerCombat : NetworkBehaviour
             bool fromHeavy = previous == Phase.Heavy || previous == Phase.HeavyRepeat;
             float poseBlend = returningToGuard ? (fromHeavy ? 0.20f : 0.16f) :
                 enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.10f;
+            if (fromReaction) poseBlend = reactionBlend;
             FadeHandling(1f, poseBlend);
-            BlendLocomotion(ReadyState, returningToGuard ? poseBlend :
-                enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
+            if (fromReaction)
+                animator.CrossFadeInFixedTime(ReadyState, poseBlend, 0, 0f);
+            else
+                BlendLocomotion(ReadyState, returningToGuard ? poseBlend :
+                    enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.16f);
             int overlayState = Animator.StringToHash("Weapon Handling." + Current);
             if (handlingWeight > 0.001f)
                 animator.CrossFadeInFixedTime(overlayState, enteringParry ? 0.06f : 0.10f, handlingLayer, 0f);
@@ -2129,7 +2142,9 @@ public sealed class PlayerCombat : NetworkBehaviour
             blend = 0.14f;
         int target = Animator.StringToHash(state);
         expectedAttackState = light || heavy ? target : 0;
-        if (IsLocomotionState(target))
+        if (fromReaction && IsLocomotionState(target))
+            animator.CrossFadeInFixedTime(target, reactionBlend, 0, 0f);
+        else if (IsLocomotionState(target))
             BlendLocomotion(target, blend);
         else
             animator.CrossFadeInFixedTime(target, blend, 0, 0f);

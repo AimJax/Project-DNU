@@ -90,6 +90,20 @@ public sealed class CombatHealth : NetworkBehaviour
     public static bool IsGroundReaction(CombatReaction reaction) => reaction >= CombatReaction.KnockdownFront && reaction <= CombatReaction.GetUpBack;
     public static bool IsLightReaction(CombatReaction reaction) => reaction >= CombatReaction.HitReactionFront && reaction <= CombatReaction.HitReactionRight;
 
+
+    // Presentation only. Keep the authored phase lengths and damage timing intact.
+    public static float ReactionBlendSeconds(CombatReaction previous, CombatReaction next)
+    {
+        if (next == CombatReaction.GetUpFront || next == CombatReaction.GetUpBack) return 0.22f;
+        if (next == CombatReaction.KnockdownFront || next == CombatReaction.KnockdownBack) return 0.17f;
+        if (IsDeathReaction(next)) return 0.18f;
+        if (next == CombatReaction.HeavyStagger) return 0.14f;
+        if (IsLightReaction(next)) return 0.09f;
+        if (next == CombatReaction.None && previous != CombatReaction.None)
+            return IsGroundReaction(previous) ? 0.26f : 0.18f;
+        return 0.10f;
+    }
+
     public static float ReactionDuration(CombatReaction reaction)
     {
         if (IsLightReaction(reaction)) return 15f / 30f;
@@ -257,12 +271,13 @@ public sealed class CombatHealth : NetworkBehaviour
         CombatReaction reaction = DummyReaction;
         bool broken = IsPostureBroken && reaction == CombatReaction.None;
         if (presentedDummyBreak == broken && presentedDummyReaction == reaction) return;
+        CombatReaction previous = presentedDummyReaction;
         presentedDummyBreak = broken;
         presentedDummyReaction = reaction;
         string stateName = reaction != CombatReaction.None ? reaction.ToString() : broken ? "HeavyStagger" : "Idle";
         int state = Animator.StringToHash("Base Layer." + stateName);
         if (impactAnimator.HasState(0, state))
-            impactAnimator.CrossFadeInFixedTime(state, 0.10f, 0, 0f);
+            impactAnimator.CrossFadeInFixedTime(state, ReactionBlendSeconds(previous, reaction), 0, 0f);
     }
     [SerializeField, Min(0f)] private float trainingRegenerationPerSecond = 5f;
     private float trainingRegenClock;
