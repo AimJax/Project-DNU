@@ -810,6 +810,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        predictedParryUntil = 0;
+        parryDiagnostic = "No input";
         remoteBladeValid = false;
         remoteDiagnosticReceivedAt = -1f;
         pendingDamageReaction = CombatReaction.None;
@@ -881,7 +883,22 @@ public sealed class PlayerCombat : NetworkBehaviour
             previousDiagnosticChord = chord;
         }
         if (!CanTurn && localTurn != 0) CancelTurn();
-        PresentPhase();
+        if (Current == Phase.Parry || Current == Phase.ParryReaction ||
+            ReactionActive || IsGuardBrokenPhase)
+            predictedParryUntil = 0;
+        if (IsSpawned && IsOwner && !IsServer &&
+            Time.unscaledTimeAsDouble < predictedParryUntil && animator != null && handlingLayer >= 0)
+        {
+            if (presented != (int)Phase.Parry)
+            {
+                presented = (int)Phase.Parry;
+                FadeHandling(1f, 0.045f);
+                BlendLocomotion(ReadyState, 0.09f);
+                animator.CrossFadeInFixedTime(Animator.StringToHash("Weapon Handling.Parry"),
+                    0.035f, handlingLayer, 0f);
+            }
+        }
+        else PresentPhase();
         PresentTurn();
         attackPlaybackRate = CombinedImpactRate * StrikeRate(attackPresentationElapsed * 30f);
         if (animator != null) animator.speed = attackPlaybackRate;
@@ -1254,7 +1271,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         bool remote = IsSpawned && !IsServer;
         bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
-        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 350 : 310), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 380 : 340), GUI.skin.box);
         GUILayout.Label("DNU — ANIMATION STRIKE DIAGNOSTICS");
         GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {(remote ? remoteBladeReady : bladeReady)} | Mask: {hurtboxMask}");
         if (remote)
@@ -1269,6 +1286,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Timer mismatch hits: {diagnosticOutsideHits}");
         GUILayout.Label($"Obstruction rejects: {diagnosticBlocked} | Assisted hits: {diagnosticAssistHits}");
         GUILayout.Label(diagnosticLast);
+        GUILayout.Label("Parry: " + parryDiagnostic);
         if (health != null)
         {
             GUILayout.Label($"HP: {health.CurrentHealth:F1}/{health.MaxHealth:F0} | Test: {health.DebugHealthMode}");
@@ -1431,6 +1449,43 @@ public sealed class PlayerCombat : NetworkBehaviour
             !movement.IsRecoveringFromHardLanding;
     }
 
+    private double predictedParryUntil;
+    private uint parryRequestSequence;
+    private string parryDiagnostic = "No input";
+
+    private void PressParry()
+    {
+        if (Offline || IsServer)
+        {
+            Accept(3);
+            parryDiagnostic = Current == Phase.Parry ? "Accepted locally" : "Rejected: " + Current;
+            return;
+        }
+        if (!IsSpawned || !IsOwner) return;
+        parryDiagnostic = "Awaiting server";
+        if (WeaponDrawn && CanStart() && CanBeginParryFromPhase() &&
+            CurrentStamina >= parryStaminaCost)
+            predictedParryUntil = Time.unscaledTimeAsDouble + parryWindowSeconds;
+        RequestParryRpc(++parryRequestSequence, NetworkManager.ServerTime.Time);
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void RequestParryRpc(uint sequence, double observedServerTime)
+    {
+        double age = CombatClock - observedServerTime;
+        Accept(3);
+        ParryAcknowledgedRpc(sequence, Current == Phase.Parry, (byte)Current,
+            (float)(age * 1000.0));
+    }
+
+    [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Server)]
+    private void ParryAcknowledgedRpc(uint sequence, bool accepted, byte phase, float ageMs)
+    {
+        if (sequence != parryRequestSequence) return;
+        parryDiagnostic = $"{(accepted ? "Accepted" : "Rejected")} | {(Phase)phase} | clock offset {ageMs:F0} ms";
+        if (!accepted) predictedParryUntil = 0;
+    }
+
     private void ReadInput()
     {
         if (!input.isActiveAndEnabled || !input.inputIsActive ||
@@ -1447,6 +1502,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         bool attack = false;
         bool draw = false;
         bool guard = false;
+        bool guardPressed = false, guardReleased = false;
         foreach (InputDevice device in input.devices)
         {
             if (device is Keyboard keyboard)
@@ -1455,12 +1511,16 @@ public sealed class PlayerCombat : NetworkBehaviour
             {
                 attack |= mouse.leftButton.isPressed;
                 guard |= mouse.rightButton.isPressed;
+                guardPressed |= mouse.rightButton.wasPressedThisFrame;
+                guardReleased |= mouse.rightButton.wasReleasedThisFrame;
             }
             else if (device is Gamepad pad)
             {
                 draw |= pad.dpad.up.isPressed;
                 attack |= pad.rightTrigger.isPressed;
                 guard |= pad.rightShoulder.isPressed;
+                guardPressed |= pad.rightShoulder.wasPressedThisFrame;
+                guardReleased |= pad.rightShoulder.wasReleasedThisFrame;
             }
         }
 
@@ -1474,8 +1534,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
 
         // Press opens the deflection window immediately; release only ends held guard.
-        if (guard && !previousGuard) Request(3);
-        if (!guard && previousGuard) Request(4);
+        if (guardPressed || (guard && !previousGuard)) PressParry();
+        if (!guard && (guardReleased || previousGuard)) Request(4);
         if (dodgeStepAction == null) dodgeStepAction = input.actions.FindAction("Gameplay/Crouch", false);
         if (dodgeRollAction == null) dodgeRollAction = input.actions.FindAction("Gameplay/Jump", false);
         bool rollPressed = dodgeRollAction != null && dodgeRollAction.WasPressedThisFrame();
