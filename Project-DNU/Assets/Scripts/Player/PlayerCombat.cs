@@ -1297,6 +1297,23 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
     }
 
+    // An attack started from guard must finish its damaging frames, not its
+    // entire animation. In Update, the blade sample is from the preceding
+    // LateUpdate; let that sweep reach the end of the hit window before
+    // changing phase and resetting its history.
+    private bool CanRestoreHeldGuardAfterAttack()
+    {
+        if (!guardHeld || !attackOverridesGuard || HitstopActive || !CanStart())
+            return false;
+        if (Current == Phase.Recovery || Current == Phase.Recovery2)
+            return true;
+        if (!GetHitWindow(out _, out float end, out _) || PhaseFrame < end)
+            return false;
+        if (previousBladeValid && previousBladePhase == (int)Current && previousBladeFrame < end)
+            return false;
+        return true;
+    }
+
     private void TryBeginGuard()
     {
         if (!guardHeld || attackOverridesGuard || !CanStart() || !CanInterruptForDefense()) return;
@@ -1381,6 +1398,13 @@ public sealed class PlayerCombat : NetworkBehaviour
                 StartDodge(bufferedDodge == 2, bufferedDodgeDirection);
                 return;
             }
+        }
+        // Held guard takes priority over the optional attack recovery/combo tail.
+        // Blend straight into the sustained guard rather than replaying entry.
+        if (CanRestoreHeldGuardAfterAttack())
+        {
+            SetPhase(Phase.BlockIdle);
+            return;
         }
         if (guardHeld && !attackOverridesGuard && CanInterruptForDefense() && CanStart())
         {
@@ -1606,8 +1630,8 @@ public sealed class PlayerCombat : NetworkBehaviour
                 previous == Phase.HeavyRepeat || previous == Phase.Recovery ||
                 previous == Phase.Recovery2;
             bool enteringParry = Current == Phase.Parry;
-            bool returningToGuard = Current == Phase.BlockEnter &&
-                (fromAttack || previous == Phase.Ready);
+            bool returningToGuard = (Current == Phase.BlockIdle && fromAttack) ||
+                (Current == Phase.BlockEnter && (fromAttack || previous == Phase.Ready));
             float poseBlend = returningToGuard ? 0.16f :
                 enteringParry ? (fromAttack ? 0.13f : 0.09f) : 0.10f;
             FadeHandling(1f, poseBlend);
