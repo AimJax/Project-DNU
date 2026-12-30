@@ -1,9 +1,9 @@
-
 using System.Collections.Generic;
 using UnityEngine;
 using Unity.Netcode;
 using UnityEngine.InputSystem;
 
+[DefaultExecutionOrder(-100)]
 public class PlayerInteraction : MonoBehaviour
 {
     private const float SearchRadius = 5f;
@@ -22,8 +22,8 @@ public class PlayerInteraction : MonoBehaviour
             var manager = NetworkManager.Singleton;
 
             return manager != null &&
-                (manager.IsListening ||
-                 manager.ShutdownInProgress);
+                   (manager.IsListening ||
+                    manager.ShutdownInProgress);
         }
     }
 
@@ -39,8 +39,7 @@ public class PlayerInteraction : MonoBehaviour
         system.AddComponent<PlayerInteraction>();
     }
 
-    public static bool CanControlPlayer(
-        PlayerInput player)
+    public static bool HasLocalControl(PlayerInput player)
     {
         if (player == null ||
             !player.isActiveAndEnabled ||
@@ -48,10 +47,6 @@ public class PlayerInteraction : MonoBehaviour
             return false;
 
         if (player.GetComponent<PlayerOwnership>() == null)
-            return false;
-
-        if (player.currentActionMap == null ||
-            player.currentActionMap.name != "Gameplay")
             return false;
 
         NetworkObject playerObject =
@@ -75,8 +70,19 @@ public class PlayerInteraction : MonoBehaviour
         return !playerObject.IsSpawned;
     }
 
-    private bool InteractionPressed(
-        PlayerInput player)
+    public static bool CanControlPlayer(PlayerInput player)
+    {
+        if (!HasLocalControl(player))
+            return false;
+
+        if (InventoryMenuFocus.IsGameplayBlocked(player))
+            return true;
+
+        return player.currentActionMap != null &&
+               player.currentActionMap.name == "Gameplay";
+    }
+
+    private bool InteractionPressed(PlayerInput player)
     {
         bool usingGamepad =
             player.currentControlScheme == "Gamepad";
@@ -155,9 +161,8 @@ public class PlayerInteraction : MonoBehaviour
             if (point == null)
                 continue;
 
-            float distance = (
-                position - point.position
-            ).sqrMagnitude;
+            float distance =
+                (position - point.position).sqrMagnitude;
 
             if (distance < nearestDistance)
             {
@@ -176,6 +181,9 @@ public class PlayerInteraction : MonoBehaviour
         foreach (PlayerInput player in PlayerInput.all)
         {
             if (!CanControlPlayer(player))
+                continue;
+
+            if (InventoryMenuFocus.IsGameplayBlocked(player))
                 continue;
 
             IInteractable target =
@@ -198,6 +206,10 @@ public class PlayerInteraction : MonoBehaviour
         foreach (var entry in focusedTargets)
         {
             if (!CanControlPlayer(entry.player))
+                continue;
+
+            if (InventoryMenuFocus.IsGameplayBlocked(
+                entry.player))
                 continue;
 
             if (entry.target is not MonoBehaviour behaviour ||
