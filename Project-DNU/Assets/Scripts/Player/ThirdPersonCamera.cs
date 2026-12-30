@@ -47,7 +47,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private float yaw;
     private float pitch = 15f;
-    [SerializeField, Min(0f)] private float lockShoulderOffset = 0.85f;
+    [SerializeField, Min(0f)] private float lockShoulderOffset = 2.35f;
     [SerializeField, Range(0f, 60f)] private float lockMinimumPitch = 10f;
     [SerializeField, Range(0f, 20f)] private float lockViewDownTilt = 5f;
     [SerializeField, Min(0.01f)] private float lockReleaseSmoothTime = 0.30f;
@@ -295,6 +295,12 @@ public class ThirdPersonCamera : MonoBehaviour
         }
     }
 
+    private Vector3 CameraOffset(Quaternion rotation, float aspect)
+    {
+        float shoulder = lockShoulderOffset * lockFramingWeight * Mathf.Clamp(aspect / 1.45f, .72f, 1f);
+        return rotation * new Vector3(shoulder, 0, -distance);
+    }
+
     private void LateUpdate()
     {
         if (target == null || playerInput == null || !playerInput.inputIsActive ||
@@ -349,8 +355,7 @@ public class ThirdPersonCamera : MonoBehaviour
         Vector3 pivotPosition = target.position + Vector3.up * currentTargetHeight;
         // Offset the camera rather than the target marker. Cast along the entire
         // offset path so shoulder framing cannot push the camera through walls.
-        Vector3 cameraOffset = rotation * Vector3.back * distance +
-            rotation * Vector3.right * (lockShoulderOffset * lockFramingWeight);
+        Vector3 cameraOffset = CameraOffset(rotation, viewCamera != null ? viewCamera.aspect : 1.78f);
         float desiredDistance = cameraOffset.magnitude;
         Vector3 direction = cameraOffset / Mathf.Max(0.001f, desiredDistance);
         float actualDistance = desiredDistance;
