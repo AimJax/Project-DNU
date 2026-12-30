@@ -193,6 +193,7 @@ GameObject:
   - component: {fileID: -4099783636775002633}
   - component: {fileID: 4588156446065765859}
   - component: {fileID: 6145298734109256671}
+  - component: {fileID: -3965316969352908193}
   m_Layer: 3
   m_Name: PF_Player
   m_TagString: Untagged
@@ -316,6 +317,20 @@ MonoBehaviour:
   runSpeed: 4.5
   sprintSpeed: 7
   rotationSpeed: 12
+  walkAccelerationTime: 0.2
+  jogAccelerationTime: 0.18
+  sprintAccelerationTime: 0.25
+  stoppingTime: 0.18
+  walkStopTime: 0.25
+  jogStopTime: 0.3
+  sprintStopTime: 0.35
+  combatStopTime: 0.22
+  combatDirectionSmoothTime: 0.12
+  combatMoveSpeed: 2
+  playerBodyPadding: 0.035
+  playerSeparationSpeed: 3
+  attackLookSmoothTime: 0.1
+  attackTurnMultiplier: 0.65
   crouchSpeed: 1.5
   crouchHeight: 2
   enterCrouchDuration: 0.65
@@ -476,6 +491,8 @@ MonoBehaviour:
   crouchSpeed: 1.5
   crouchHeight: 2
   dampingTime: 0.12
+  groundedLocomotionDamping: 0.05
+  groundedStoppingDamping: 0.09
   idleThreshold: 0.08
   crouchDampingTime: 0.08
   remotePostureSmoothTime: 0.08
@@ -511,6 +528,77 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CombatHealth
   ShowTopMostFoldoutHeaderGroup: 1
   maxHealth: 100
+  maxPosture: 100
+  postureRecoveryPerSecond: 18
+  postureRecoveryDelay: 1.5
+  postureVulnerabilityMultiplier: 1.25
+  dummyBreakSeconds: 1.0333333
+  trainingRegenerationPerSecond: 5
+--- !u!114 &6145298734109256671
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1616471208814355239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9d54a1c7b2e34f0896ac571d3e8f4210, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerCombat
+  ShowTopMostFoldoutHeaderGroup: 1
+  heavyHoldSeconds: 0.2
+  combatReadyTimeoutSeconds: 5
+  riposteDamage: 75
+  riposteRange: 2.1
+  ripostePlayback: 1
+  riposteHalfAngle: 28
+  maxStamina: 100
+  staminaRegenPerSecond: 20
+  staminaRegenDelay: 0.8
+  sprintStaminaPerSecond: 12
+  lightStaminaCost: 8
+  finalLightStaminaCost: 12
+  heavyStaminaCost: 25
+  quickstepStaminaCost: 12
+  rollStaminaCost: 20
+  parryStaminaCost: 5
+  blockStaminaDamageScale: 0.35
+  sprintResumeStamina: 15
+  parryWindowSeconds: 0.22
+  parryRearmSeconds: 0.28
+  defenseArcDegrees: 120
+  blockDamageReduction: 1
+  guardMovementMultiplier: 0.6
+  blockClashOverride: {fileID: 0}
+  parryClashOverride: {fileID: 0}
+  rollEntryBlendSeconds: 0.15
+  rollCancelBlendSeconds: 0.12
+  quickstepDistance: 1.5
+  extendedDodgeRollDistance: 4
+  dodgeBufferSeconds: 0.25
+  bladeRadius: 0.025
+  overrideBladeSegment: 0
+  bladeBaseLocal: {x: 0, y: 0, z: 0}
+  bladeTipLocal: {x: 0, y: 0, z: 0}
+  contactMargin: 0.025
+  closeStrikeReach: 1.15
+  closeStrikeHalfAngle: 65
+  sword: {fileID: 4022998472085763853}
+  handSocket: {fileID: 849053847007116890}
+--- !u!114 &-3965316969352908193
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1616471208814355239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7c5618e3ffb886640b9151874eeb2a8f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerItemUse
+  ShowTopMostFoldoutHeaderGroup: 1
 --- !u!1 &2037324715735454167
 GameObject:
   m_ObjectHideFlags: 0
@@ -1169,6 +1257,17 @@ MonoBehaviour:
   collisionMask:
     serializedVersion: 2
     m_Bits: 55
+  lockRange: 20
+  releaseExtraRange: 3
+  lockYawSmoothTime: 0.18
+  lockPitchSmoothTime: 0.15
+  occlusionGraceSeconds: 0.8
+  allowPlayerTargets: 0
+  attackLookMultiplier: 0.5
+  lockShoulderOffset: 0.85
+  lockMinimumPitch: 10
+  lockViewDownTilt: 5
+  lockReleaseSmoothTime: 0.3
 --- !u!1 &5158174842418906883
 GameObject:
   m_ObjectHideFlags: 0
@@ -2111,27 +2210,3 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 6570319532702446694, guid: 47de9d5e6be03e044862e6198fc172ae, type: 3}
   m_PrefabInstance: {fileID: 2704775177248955201}
   m_PrefabAsset: {fileID: 0}
-
---- !u!114 &6145298734109256671
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1616471208814355239}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 9d54a1c7b2e34f0896ac571d3e8f4210, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::PlayerCombat
-  heavyHoldSeconds: 0.2
-  combatReadyTimeoutSeconds: 5
-  parryWindowSeconds: 0.22
-  parryRearmSeconds: 0.28
-  defenseArcDegrees: 120
-  blockDamageReduction: 1
-  guardMovementMultiplier: 0.6
-  blockClashOverride: {fileID: 0}
-  parryClashOverride: {fileID: 0}
-  sword: {fileID: 4022998472085763853}
-  handSocket: {fileID: 849053847007116890}

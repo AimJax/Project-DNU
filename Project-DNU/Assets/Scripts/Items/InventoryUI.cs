@@ -40,6 +40,7 @@ public class InventoryUI : MonoBehaviour
     private GUIStyle quantityStyle;
     private GUIStyle detailTitleStyle;
     private GUIStyle detailTextStyle;
+    private GUIStyle useButtonStyle;
 
     [RuntimeInitializeOnLoadMethod(
         RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -127,12 +128,16 @@ public class InventoryUI : MonoBehaviour
 
                     else if (keyboard.downArrowKey.wasPressedThisFrame)
                         MoveSelection(player, 0, 1);
+
+                    if (keyboard.eKey.wasPressedThisFrame)
+                    {
+                        UseSelected(player);
+                    }
                 }
 
                 if (gamepadMode &&
                     device is Gamepad gamepad)
                 {
-                    // Xbox View: open or close inventory.
                     if (gamepad.selectButton.wasPressedThisFrame)
                     {
                         ToggleInventory(player);
@@ -142,7 +147,6 @@ public class InventoryUI : MonoBehaviour
                     if (!opened.ContainsKey(player))
                         continue;
 
-                    // Xbox B: close inventory.
                     if (gamepad.buttonEast.wasPressedThisFrame)
                     {
                         CloseInventory(player);
@@ -167,6 +171,12 @@ public class InventoryUI : MonoBehaviour
 
                     else if (gamepad.dpad.down.wasPressedThisFrame)
                         MoveSelection(player, 0, 1);
+
+                    // Xbox A: use selected item.
+                    if (gamepad.buttonSouth.wasPressedThisFrame)
+                    {
+                        UseSelected(player);
+                    }
                 }
             }
         }
@@ -240,6 +250,51 @@ public class InventoryUI : MonoBehaviour
             return;
 
         opened[player] = targetIndex;
+    }
+
+    private void UseSelected(PlayerInput player)
+    {
+        if (!opened.TryGetValue(player, out int index))
+            return;
+
+        UseSlot(player, index);
+    }
+
+    private void UseSlot(
+        PlayerInput player,
+        int index)
+    {
+        if (!PlayerInteraction.CanControlPlayer(player))
+            return;
+
+        if (!InventoryMenuFocus.IsOpen(
+            player,
+            InventoryMenuFocus.Menu.Inventory))
+            return;
+
+        PlayerInventory inventory =
+            player.GetComponent<PlayerInventory>();
+
+        PlayerItemUse itemUse =
+            player.GetComponent<PlayerItemUse>();
+
+        if (inventory == null || itemUse == null)
+            return;
+
+        if (index < 0 ||
+            index >= inventory.Items.Count)
+            return;
+
+        var entry = inventory.Items[index];
+
+        if (entry == null ||
+            entry.item == null ||
+            entry.stackID == 0 ||
+            entry.quantity <= 0 ||
+            entry.item.useEffect == ItemUseEffect.None)
+            return;
+
+        itemUse.RequestUse(entry.stackID);
     }
 
     private bool CanUseMouse(PlayerInput player)
@@ -316,6 +371,15 @@ public class InventoryUI : MonoBehaviour
 
         detailTextStyle.normal.textColor =
             new Color(0.87f, 0.87f, 0.84f);
+
+        useButtonStyle = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 12,
+            alignment = TextAnchor.MiddleCenter,
+            fontStyle = FontStyle.Bold
+        };
+
+        useButtonStyle.normal.textColor = accentColor;
     }
 
     private void OnGUI()
@@ -532,6 +596,7 @@ public class InventoryUI : MonoBehaviour
                 height - footer - detailHeight,
                 width - padding * 2,
                 detailHeight),
+            player,
             inventory,
             selected,
             compact
@@ -539,8 +604,8 @@ public class InventoryUI : MonoBehaviour
 
         string controls =
             player.currentControlScheme == "Gamepad"
-                ? "[D-pad] Navigate   [B / View] Close"
-                : "[Left Click] Select   [I / Esc] Close";
+                ? "[D-pad] Navigate  [A] Use  [B / View] Close"
+                : "[Left Click] Select  [E] Use  [I / Esc] Close";
 
         GUI.Label(
             new Rect(0, height - footer, width, footer),
@@ -637,6 +702,7 @@ public class InventoryUI : MonoBehaviour
 
     private void DrawItemDetails(
         Rect area,
+        PlayerInput player,
         PlayerInventory inventory,
         int index,
         bool compact)
@@ -657,6 +723,9 @@ public class InventoryUI : MonoBehaviour
 
         detailTextStyle.fontSize =
             compact ? 9 : 13;
+
+        useButtonStyle.fontSize =
+            compact ? 9 : 12;
 
         float top = compact ? 18f : 25f;
         float infoHeight = compact ? 16f : 22f;
@@ -685,11 +754,20 @@ public class InventoryUI : MonoBehaviour
 
         var entry = inventory.Items[index];
 
+        bool usable =
+            entry.item.useEffect != ItemUseEffect.None;
+
+        float buttonWidth = compact ? 55f : 85f;
+
+        float titleWidth =
+            area.width - pad * 2 -
+            (usable ? buttonWidth + 5f : 0f);
+
         GUI.Label(
             new Rect(
                 area.x + pad,
                 area.y + 3,
-                area.width - pad * 2,
+                Mathf.Max(1f, titleWidth),
                 top),
             entry.item.itemName,
             detailTitleStyle
@@ -715,6 +793,53 @@ public class InventoryUI : MonoBehaviour
             entry.item.description,
             detailTextStyle
         );
+
+        if (usable)
+        {
+            Rect useButton = new Rect(
+                area.xMax - pad - buttonWidth,
+                area.y + 3,
+                buttonWidth,
+                top - 2f
+            );
+
+            DrawRectangle(
+                useButton,
+                accentColor
+            );
+
+            DrawRectangle(
+                new Rect(
+                    useButton.x + 1,
+                    useButton.y + 1,
+                    useButton.width - 2,
+                    useButton.height - 2),
+                selectedColor
+            );
+
+            string label =
+                player.currentControlScheme == "Gamepad"
+                    ? "[A] USE"
+                    : "USE";
+
+            GUI.Label(
+                useButton,
+                label,
+                useButtonStyle
+            );
+
+            Event currentEvent = Event.current;
+
+            if (CanUseMouse(player) &&
+                currentEvent.type == EventType.MouseDown &&
+                currentEvent.button == 0 &&
+                useButton.Contains(currentEvent.mousePosition))
+            {
+                currentEvent.Use();
+
+                UseSlot(player, index);
+            }
+        }
     }
 
     private bool DrawIcon(Rect area, Sprite sprite)

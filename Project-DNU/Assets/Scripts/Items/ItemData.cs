@@ -1,10 +1,14 @@
-
 using UnityEngine;
+
+public enum ItemUseEffect
+{
+    None,
+    RestoreHealth
+}
 
 [CreateAssetMenu(
     fileName = "NewItem",
-    menuName = "DNU/Items/Item Data"
-)]
+    menuName = "DNU/Items/Item Data")]
 public class ItemData : ScriptableObject
 {
     [Header("Identity")]
@@ -27,4 +31,11 @@ public class ItemData : ScriptableObject
     [Header("Economy")]
     [Min(0)]
     public int baseValue = 0;
+
+    [Header("Item Use")]
+    public ItemUseEffect useEffect =
+        ItemUseEffect.None;
+
+    [Min(0f)]
+    public float healAmount = 25f;
 }

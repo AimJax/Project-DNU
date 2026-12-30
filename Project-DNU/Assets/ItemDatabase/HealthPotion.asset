@@ -20,3 +20,5 @@ MonoBehaviour:
   stackable: 1
   maxStack: 10
   baseValue: 25
+  useEffect: 1
+  healAmount: 25
