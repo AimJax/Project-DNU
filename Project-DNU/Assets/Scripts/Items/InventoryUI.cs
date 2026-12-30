@@ -132,6 +132,7 @@ public class InventoryUI : MonoBehaviour
                 if (gamepadMode &&
                     device is Gamepad gamepad)
                 {
+                    // Xbox View: open or close inventory.
                     if (gamepad.selectButton.wasPressedThisFrame)
                     {
                         ToggleInventory(player);
@@ -140,6 +141,13 @@ public class InventoryUI : MonoBehaviour
 
                     if (!opened.ContainsKey(player))
                         continue;
+
+                    // Xbox B: close inventory.
+                    if (gamepad.buttonEast.wasPressedThisFrame)
+                    {
+                        CloseInventory(player);
+                        break;
+                    }
 
                     bool debugCombination =
                         gamepad.leftStickButton.isPressed &&
@@ -393,7 +401,8 @@ public class InventoryUI : MonoBehaviour
         if (width < 180f || height < 180f)
             return selected;
 
-        bool compact = width < 400f || height < 400f;
+        bool compact =
+            width < 400f || height < 400f;
 
         float padding = compact ? 8f : 20f;
         float gap = compact ? 3f : 6f;
@@ -530,7 +539,7 @@ public class InventoryUI : MonoBehaviour
 
         string controls =
             player.currentControlScheme == "Gamepad"
-                ? "[D-pad] Navigate   [View] Close"
+                ? "[D-pad] Navigate   [B / View] Close"
                 : "[Left Click] Select   [I / Esc] Close";
 
         GUI.Label(
