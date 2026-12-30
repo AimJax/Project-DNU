@@ -190,7 +190,12 @@ public sealed class CombatHealth : NetworkBehaviour
     [SerializeField, Min(0f)] private float postureRecoveryPerSecond = 18f;
     [SerializeField, Min(0f)] private float postureRecoveryDelay = 1.5f;
     [SerializeField, Min(1f)] private float postureVulnerabilityMultiplier = 1.25f;
-    [SerializeField, Min(0.1f)] private float dummyBreakSeconds = 1.65f;
+    [UnityEngine.Serialization.FormerlySerializedAs("dummyBreakSeconds")]
+    [SerializeField, Min(0.9f)] private float postureBreakSeconds = 3f;
+    internal float BreakDuration => postureBreakSeconds;
+    internal double BrokenAt { get; private set; }
+    private float dummyPoseAge;
+    private int dummyPose;
     private readonly NetworkVariable<float> networkPosturePressure = new NetworkVariable<float>(
         0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<bool> networkPostureBroken = new NetworkVariable<bool>(
@@ -233,7 +238,8 @@ public sealed class CombatHealth : NetworkBehaviour
         SetPosturePressure(MaxPosture);
         consumedBreak = false;
         SetPostureBroken(true);
-        dummyBreakRemaining = dummyBreakSeconds;
+        BrokenAt = ImpactClock;
+        dummyBreakRemaining = BreakDuration;
     }
 
     public void CompletePostureBreak()
@@ -285,7 +291,7 @@ public sealed class CombatHealth : NetworkBehaviour
     internal Vector3 PairForward => IsSpawned ? pairFacing.Value : localFacing;
     internal float PairAge => (float)(ImpactClock - PairStart);
     internal float PairSpeed => IsSpawned ? pairRate.Value : localRate;
-    internal const float Contact = 15f / 30f, Freeze = 0.085f, Length = 39f / 30f;
+    internal const float Contact = 17f / 30f, Freeze = 0.105f, Length = 44f / 30f;
     internal float PairTime
     {
         get
@@ -327,6 +333,16 @@ public sealed class CombatHealth : NetworkBehaviour
         if (IsDead) RegisterDamageReaction(actor.transform, damage, true, false);
         return true;
     }
+    internal void FinishRiposte(CombatHealth actor)
+    {
+        // Only normal completion may turn a consumed break into a fall.
+        // Release first so a queued ground reaction cannot leave a stale claim.
+        if (!CanModifyHealth() || !ClaimedBy(actor) || !consumedBreak ||
+            !IsPostureBroken || IsDead || actor.IsDead || actor.IsPostureBroken) return;
+        ReleasePair();
+        RegisterDamageReaction(actor.transform, 0f, true, false);
+    }
+
     internal void ReleasePair()
     {
         if (!InPair || !CanModifyHealth()) return;
@@ -347,14 +363,20 @@ public sealed class CombatHealth : NetworkBehaviour
         if (shownClock != PairStart)
         {
             shownClock = PairStart;
-            impactAnimator.CrossFadeInFixedTime(state, 0.085f, 0, time);
+            impactAnimator.CrossFadeInFixedTime(state, attacker ? .11f : .075f, 0, time);
         }
         float after = PairAge - Contact / PairSpeed;
         impactAnimator.speed = PairAge < 0 || (after >= 0 && after < Freeze) ? 0 : PairSpeed;
         var info = impactAnimator.GetCurrentAnimatorStateInfo(0);
-        if (!impactAnimator.IsInTransition(0) && info.fullPathHash == state &&
-            Mathf.Abs(info.normalizedTime * Length - time) > 0.045f)
-            impactAnimator.Play(state, 0, Mathf.Clamp01(time / Length));
+        if (!impactAnimator.IsInTransition(0) && info.fullPathHash == state)
+        {
+            // Correct ordinary phase drift continuously rather than jumping across poses.
+            float drift = time - info.normalizedTime * Length;
+            if (Mathf.Abs(drift) > .18f)
+                impactAnimator.Play(state, 0, Mathf.Clamp01(time / Length));
+            else if (impactAnimator.speed > 0f)
+                impactAnimator.speed *= 1f + Mathf.Clamp(drift * 6f, -.18f, .18f);
+        }
     }
     private bool dummyPaired;
     private void UpdateVictim()
@@ -385,11 +407,16 @@ public sealed class CombatHealth : NetworkBehaviour
         if (!trainingDummy || impactAnimator == null) return;
         CombatReaction reaction = DummyReaction;
         bool broken = IsPostureBroken && reaction == CombatReaction.None;
-        if (presentedDummyBreak == broken && presentedDummyReaction == reaction) return;
+        if (!broken || !presentedDummyBreak) dummyPoseAge = 0;
+        else dummyPoseAge += Time.deltaTime * ReceivedImpactRate;
+        int pose = !broken ? 0 : dummyPoseAge >= BreakDuration - 17f / 30f ? 2 : dummyPoseAge >= .42f ? 1 : 0;
+        if (presentedDummyBreak == broken && presentedDummyReaction == reaction && pose == dummyPose) return;
+        dummyPose = pose;
         CombatReaction previous = presentedDummyReaction;
         presentedDummyBreak = broken;
         presentedDummyReaction = reaction;
-        string stateName = reaction != CombatReaction.None ? reaction.ToString() : broken ? "HeavyStagger" : "Idle";
+        string stateName = reaction != CombatReaction.None ? reaction.ToString() : !broken ? "Idle" :
+            pose == 2 ? "GuardBreakRecovery" : pose == 1 ? "GuardBrokenIdle" : "HeavyStagger";
         int state = Animator.StringToHash("Base Layer." + stateName);
         if (impactAnimator.HasState(0, state))
             impactAnimator.CrossFadeInFixedTime(state, ReactionBlendSeconds(previous, reaction), 0, 0f);
