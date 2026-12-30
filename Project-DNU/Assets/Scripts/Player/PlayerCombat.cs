@@ -279,7 +279,7 @@ public sealed class PlayerCombat : NetworkBehaviour
                 .14f, 0, 0f);
     }
 
-    private static AudioClip criticalSound;
+    private AudioClip criticalSound;
     [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
     private void CriticalFeedbackRpc() => CriticalFeedback();
     private void CriticalFeedback() => PresentDefenseFeedback(false, true);
@@ -713,6 +713,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (strikeMaterial != null) Destroy(strikeMaterial);
         if (defaultBlockClash != null) Destroy(defaultBlockClash);
         if (defaultParryClash != null) Destroy(defaultParryClash);
+        if (criticalSound != null) Destroy(criticalSound);
         base.OnDestroy();
     }
 
