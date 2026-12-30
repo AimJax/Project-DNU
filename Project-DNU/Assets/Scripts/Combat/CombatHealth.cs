@@ -190,7 +190,7 @@ public sealed class CombatHealth : NetworkBehaviour
     [SerializeField, Min(0f)] private float postureRecoveryPerSecond = 18f;
     [SerializeField, Min(0f)] private float postureRecoveryDelay = 1.5f;
     [SerializeField, Min(1f)] private float postureVulnerabilityMultiplier = 1.25f;
-    [SerializeField, Min(0.1f)] private float dummyBreakSeconds = 31f / 30f;
+    [SerializeField, Min(0.1f)] private float dummyBreakSeconds = 1.65f;
     private readonly NetworkVariable<float> networkPosturePressure = new NetworkVariable<float>(
         0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<bool> networkPostureBroken = new NetworkVariable<bool>(
@@ -279,6 +279,7 @@ public sealed class CombatHealth : NetworkBehaviour
     private double shownClock = -1;
     private CombatHealth claimant;
     private bool consumedBreak;
+    internal float BreakTimeLeft => impactCombat != null ? impactCombat.GuardTimeLeft : dummyBreakRemaining;
     internal bool InPair => PairStart >= 0;
     private double PairStart => IsSpawned ? pairClock.Value : localClock;
     internal Vector3 PairForward => IsSpawned ? pairFacing.Value : localFacing;

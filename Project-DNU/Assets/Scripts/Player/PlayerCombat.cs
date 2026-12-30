@@ -30,9 +30,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     [SerializeField, Min(1f)] private float combatReadyTimeoutSeconds = 5f;
     [Header("Riposte")]
     [SerializeField, Min(1f)] private float riposteDamage = 75;
-    [SerializeField, Min(1.75f)] private float riposteRange = 2.10f;
+    [SerializeField, Min(1.75f)] private float riposteRange = 2.4f;
     [SerializeField, Range(0.85f, 1.2f)] private float ripostePlayback = 1;
-    [SerializeField, Range(5, 45)] private float riposteHalfAngle = 28;
+    [SerializeField, Range(5, 75)] private float riposteHalfAngle = 55;
     private const float PairDistance = 1.77f;
     private CombatHealth victim;
     private bool connected;
@@ -41,45 +41,113 @@ public sealed class PlayerCombat : NetworkBehaviour
     internal bool Paired => health != null && health.InPair;
     private static Vector3 Flat(Vector3 v) { v.y = 0; return v; }
 
-    private bool WithinRiposteReach(CombatHealth target)
+    internal float GuardTimeLeft => IsGuardBrokenPhase ? remaining : 0;
+    private const float PairSpeedLimit = 3.5f;
+    private CombatHealth queuedTarget, inspectedTarget;
+    private bool queuedLocked;
+    private string riposteReason = "none", alignmentResult = "-", remoteRiposte = "";
+
+    private bool RiposteWindow
     {
-        if (target == null || target == health || target.IsSpawned != IsSpawned || !target.ValidVictim) return false;
+        get
+        {
+            if (HitstopActive) return false;
+            if (Current == Phase.Ready || Current == Phase.Relaxed ||
+                Current == Phase.Recovery || Current == Phase.Recovery2) return true;
+            if (!IsStrikePhase || !GetHitWindow(out _, out float end, out _)) return false;
+            return PhaseFrame >= end && (!previousBladeValid || previousBladePhase != (int)Current ||
+                previousBladeFrame >= end);
+        }
+    }
+
+    private string CheckRiposte(CombatHealth target)
+    {
+        if (target == null || target == health || target.IsSpawned != IsSpawned) return "invalid target";
+        if (!target.IsPostureBroken) return "guard intact";
+        if (!target.ValidVictim) return "unavailable / down";
         Vector3 delta = target.transform.position - transform.position;
         Vector3 flat = Flat(delta);
-        return Mathf.Abs(delta.y) <= .19f && flat.magnitude >= 1.13f && flat.magnitude <= riposteRange &&
-            Vector3.Angle(transform.forward, flat) <= riposteHalfAngle &&
-            Vector3.Angle(target.transform.forward, -flat) <= 70 &&
-            !BlockedByEnvironment(transform.position + Vector3.up, target.transform.position + Vector3.up, target.transform);
+        float distance = flat.magnitude;
+        if (distance < .001f || distance > riposteRange || Mathf.Abs(delta.y) > .19f) return "range / height";
+        if (Vector3.Angle(transform.forward, flat) > riposteHalfAngle ||
+            Vector3.Angle(target.transform.forward, -flat) > 70) return "facing";
+        if (BlockedByEnvironment(transform.position + Vector3.up, target.transform.position + Vector3.up, target.transform))
+            return "obstructed";
+
+        float travel = Mathf.Abs(distance - PairDistance);
+        float available = CombatHealth.Contact / ripostePlayback - (IsSpawned ? .07f : .035f);
+        if (travel > PairSpeedLimit * available) return "alignment time";
+        var body = GetComponent<CharacterController>();
+        if (body == null || !body.enabled) return "capsule disabled";
+        Vector3 center = transform.TransformPoint(body.center);
+        Vector3 extent = Vector3.up * Mathf.Max(0, body.height * .5f - body.radius);
+        Vector3 step = flat.normalized * Mathf.Sign(distance - PairDistance);
+        if (travel > .01f && Physics.CapsuleCast(center - extent, center + extent, body.radius * .96f,
+            step, travel, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return "alignment blocked";
+        return null;
+    }
+
+    private CombatHealth FindRiposte(CombatHealth selected, bool locked)
+    {
+        inspectedTarget = selected;
+        if (locked)
+        {
+            string failure = CheckRiposte(selected);
+            if (failure == null) return selected;
+            riposteReason = failure;
+            return null;
+        }
+        int count = gameObject.scene.GetPhysicsScene().OverlapSphere(transform.position + Vector3.up,
+            riposteRange, assistHits, hurtboxMask, QueryTriggerInteraction.Collide);
+        CombatHealth best = null;
+        float bestScore = float.MaxValue, nearest = float.MaxValue;
+        riposteReason = "no candidate";
+        for (int i = 0; i < count; i++)
+        {
+            var box = assistHits[i].GetComponent<CombatHurtbox>();
+            if (box == null || box.CharacterRoot == null || box.CharacterRoot == transform) continue;
+            var candidate = box.CharacterRoot.GetComponent<CombatHealth>();
+            if (candidate == null || best == candidate || inspectedTarget == candidate) continue;
+            Vector3 delta = Flat(candidate.transform.position - transform.position);
+            float score = Vector3.Angle(transform.forward, delta) + 12 * delta.magnitude;
+            string failure = CheckRiposte(candidate);
+            if (failure != null)
+            {
+                if (score < nearest) { nearest = score; inspectedTarget = candidate; riposteReason = failure; }
+                continue;
+            }
+            if (score < bestScore || (score == bestScore && string.CompareOrdinal(candidate.GetEntityId().ToString(), best.GetEntityId().ToString()) < 0))
+            { best = candidate; bestScore = score; }
+        }
+        if (best != null) inspectedTarget = best;
+        return best;
+    }
+
+    private string RiposteDebug()
+    {
+        var c = victim != null ? victim : inspectedTarget;
+        Vector3 delta = c != null ? Flat(c.transform.position - transform.position) : Vector3.zero;
+        string status = Paired ? "paired" : c == null ? "none" : CheckRiposte(c) ?? (RiposteWindow ? "eligible" : "wait");
+        return $"Riposte {Current} | queued {queuedAttack == 1} | {status}\n" +
+            $"{(c != null ? c.name : "-")} {delta.magnitude:F2}m {Vector3.Angle(transform.forward, delta):F0}deg " +
+            $"broken {c != null && c.IsPostureBroken} {(c != null ? c.BreakTimeLeft : 0):F2}s\n" +
+            $"Last: {riposteReason} | align: {alignmentResult}";
     }
 
     private bool TryRiposte(CombatHealth selected, bool locked)
     {
-        if (!WeaponDrawn || !bladeReady || health == null || guardHeld || Paired || !CanStart() ||
-            (Current != Phase.Ready && Current != Phase.Relaxed) || (locked && selected == null)) return false;
-        CombatHealth target = null;
-        if (locked)
+        if (!RiposteWindow || !WeaponDrawn || !bladeReady || health == null || guardHeld || Paired || !CanStart()) return false;
+        var target = FindRiposte(selected, locked);
+        if (target == null)
         {
-            if (!WithinRiposteReach(selected)) return false;
-            target = selected;
+            if (riposteReason.StartsWith("alignment")) alignmentResult = riposteReason;
+            return false;
         }
-        else
-        {
-            int count = Physics.OverlapSphereNonAlloc(transform.position + Vector3.up, riposteRange,
-                assistHits, hurtboxMask, QueryTriggerInteraction.Collide);
-            if (count == assistHits.Length) return false;
-            for (int i = 0; i < count; i++)
-            {
-                var box = assistHits[i].GetComponent<CombatHurtbox>();
-                if (box == null || box.CharacterRoot == null) continue;
-                var candidate = box.CharacterRoot.GetComponent<CombatHealth>();
-                if (candidate == target || !WithinRiposteReach(candidate)) continue;
-                if (target != null) return false; // Ambiguous unlocked attack.
-                target = candidate;
-            }
-        }
-        if (target == null) return false;
+        riposteReason = "none";
+        alignmentResult = "pending";
         // A losing simultaneous request must not fall through to a normal swing.
-        if (target.InPair || !TryPayAttack(Phase.Light)) return true;
+        if (target.InPair) { riposteReason = "claimed"; return true; }
+        if (!TryPayAttack(Phase.Light)) { riposteReason = "stamina"; return true; }
         Vector3 facing = Flat(target.transform.position - transform.position).normalized;
         if (!target.TryClaim(health, facing, ripostePlayback)) return true;
         victim = target;
@@ -100,7 +168,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (!Paired) return Vector3.zero;
         transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(health.PairForward), dt * 480);
         if (!PerformingRiposte || health.PairTime >= CombatHealth.Contact) return Vector3.zero;
-        return Vector3.ClampMagnitude(Flat((IsSpawned ? pairGoal.Value : localGoal) - transform.position), dt * 2.8f);
+        return Vector3.ClampMagnitude(Flat((IsSpawned ? pairGoal.Value : localGoal) - transform.position), dt * PairSpeedLimit);
     }
     private void ReleaseRiposte()
     {
@@ -125,10 +193,12 @@ public sealed class PlayerCombat : NetworkBehaviour
             BlockedByEnvironment(transform.position + Vector3.up, victim.transform.position + Vector3.up, victim.transform) ||
             !victim.CriticalHit(health, riposteDamage))
         {
+            alignmentResult = $"contact failed {gap.magnitude:F2}m";
             ReleaseRiposte();
             SetPhase(Phase.Ready);
             return;
         }
+        alignmentResult = "contact OK";
         connected = true;
         Vector3 point = victim.transform.position + Vector3.up * 1.45f;
         EmitDefenseFeedback(true);
@@ -1149,7 +1219,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             DiagnosticSnapshotRpc(PhaseFrame, DiagnosticWindowActive, bladeReady, valid,
                 valid ? sword.TransformPoint(bladeBaseLocal) : Vector3.zero,
                 valid ? sword.TransformPoint(bladeTipLocal) : Vector3.zero,
-                diagnosticSamples, diagnosticOverlaps, diagnosticHits, diagnosticRejected, diagnosticOutsideHits, diagnosticBlocked, diagnosticAnimatorFrame, diagnosticAssistHits);
+                diagnosticSamples, diagnosticOverlaps, diagnosticHits, diagnosticRejected, diagnosticOutsideHits, diagnosticBlocked, diagnosticAnimatorFrame, diagnosticAssistHits, RiposteDebug());
         }
     }
 
@@ -1481,8 +1551,9 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     [Rpc(SendTo.Owner, InvokePermission = RpcInvokePermission.Server)]
     private void DiagnosticSnapshotRpc(float frame, bool active, bool ready, bool valid, Vector3 a, Vector3 b,
-        int samples, int overlaps, int hits, int rejected, int outsideHits, int blocked, float animatorFrame, int assistCount)
+        int samples, int overlaps, int hits, int rejected, int outsideHits, int blocked, float animatorFrame, int assistCount, string riposte)
     {
+        remoteRiposte = riposte;
         remoteDiagnosticReceivedAt = Time.unscaledTime;
         remoteDiagnosticFrame = frame;
         remoteDiagnosticActive = active;
@@ -1525,7 +1596,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         bool remote = IsSpawned && !IsServer;
         bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
-        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 380 : 340), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 456 : 416), GUI.skin.box);
         GUILayout.Label("DNU — ANIMATION STRIKE DIAGNOSTICS");
         GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {(remote ? remoteBladeReady : bladeReady)} | Mask: {hurtboxMask}");
         if (remote)
@@ -1540,6 +1611,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Timer mismatch hits: {diagnosticOutsideHits}");
         GUILayout.Label($"Obstruction rejects: {diagnosticBlocked} | Assisted hits: {diagnosticAssistHits}");
         GUILayout.Label(diagnosticLast);
+        GUILayout.Label(remote ? remoteRiposte : RiposteDebug());
         GUILayout.Label("Parry: " + parryDiagnostic);
         if (health != null)
         {
@@ -1958,7 +2030,7 @@ public sealed class PlayerCombat : NetworkBehaviour
             return;
         }
         if (action > 2 || !CanStart()) return;
-        if (action == 1 && TryRiposte(selected, locked)) return;
+        if (action == 1 && queuedAttack == 0 && TryRiposte(selected, locked)) return;
         if (action == 0 && (guardHeld || IsDefense(Current))) return;
         if (action != 0 && (CanAttackFromDefense || Current == Phase.Parry))
         {
@@ -1985,7 +2057,11 @@ public sealed class PlayerCombat : NetworkBehaviour
         {
             // One pending attack, first valid input wins. Authority owns execution.
             if (CanBufferAttack && action != 0 && queuedAttack == 0)
+            {
                 queuedAttack = action;
+                queuedLocked = locked;
+                queuedTarget = selected;
+            }
             return;
         }
         if (action == 0)
@@ -2080,6 +2156,8 @@ public sealed class PlayerCombat : NetworkBehaviour
             offlinePhase = phase;
 
         queuedAttack = 0;
+        queuedTarget = null;
+        queuedLocked = false;
         if (IsReactionPhase(phase))
         {
             remaining = phaseDuration = CombatHealth.ReactionDuration(CurrentReaction);
@@ -2248,6 +2326,14 @@ public sealed class PlayerCombat : NetworkBehaviour
     private bool TryExecuteQueuedAttack()
     {
         float frame = PhaseFrame;
+        if (queuedAttack == 1 && CanBufferAttack && !RiposteWindow && remaining > 0f) return false;
+        if (queuedAttack == 1 && TryRiposte(queuedTarget, queuedLocked))
+        {
+            queuedAttack = 0;
+            queuedTarget = null;
+            queuedLocked = false;
+            return true;
+        }
         bool open = Current == Phase.Light ? frame >= 18f :
             Current == Phase.Light2 ? frame >= 14f : RecoveryCancelable;
         if (!open) return false;
