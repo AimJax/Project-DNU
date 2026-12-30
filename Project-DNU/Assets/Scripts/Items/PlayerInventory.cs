@@ -53,6 +53,9 @@ public class PlayerInventory : NetworkBehaviour
         public ulong stackID;
     }
 
+#if UNITY_EDITOR || DEBUG
+    internal IReadOnlyList<ItemData> DebugCatalog => itemCatalog;
+#endif
     [Header("Inventory Settings")]
     [Min(1)]
     public int maxSlots = 20;

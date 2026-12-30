@@ -103,7 +103,7 @@ public class PlayerInteraction : MonoBehaviour
         return false;
     }
 
-    private IInteractable FindNearestInteractable(
+    internal IInteractable FindNearestInteractable(
         PlayerInput player)
     {
         Vector3 position = player.transform.position;

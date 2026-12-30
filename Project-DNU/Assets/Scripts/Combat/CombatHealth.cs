@@ -12,7 +12,7 @@ public enum CombatDebugHealthMode : byte { Normal, GodMode, SlowHeal }
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(NetworkObject))]
-public sealed class CombatHealth : NetworkBehaviour
+public sealed partial class CombatHealth : NetworkBehaviour
 {
     [Header("Health Configuration")]
     [SerializeField, Min(1f)]
@@ -36,25 +36,10 @@ public sealed class CombatHealth : NetworkBehaviour
     public bool DebugGodMode => (Application.isEditor || Debug.isDebugBuild) &&
         impactCombat != null && DebugHealthMode == CombatDebugHealthMode.GodMode;
 
-    public void CycleDebugHealthMode()
+#if UNITY_EDITOR || DEBUG
+    internal bool SetDebugMode(CombatDebugHealthMode mode)
     {
-        if ((!Application.isEditor && !Debug.isDebugBuild) || impactCombat == null) return;
-        if (IsSpawned)
-        {
-            if (!IsOwner) return;
-            if (IsServer) AdvanceDebugHealthMode();
-            else CycleDebugHealthModeRpc();
-        }
-        else if (CanModifyHealth()) AdvanceDebugHealthMode();
-    }
-
-    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-    private void CycleDebugHealthModeRpc() => AdvanceDebugHealthMode();
-
-    private void AdvanceDebugHealthMode()
-    {
-        if ((!Application.isEditor && !Debug.isDebugBuild) || impactCombat == null || !CanModifyHealth()) return;
-        CombatDebugHealthMode mode = (CombatDebugHealthMode)(((int)DebugHealthMode + 1) % 3);
+        if (!DevConsole.Enabled || impactCombat == null || !CanModifyHealth() || InPair) return false;
         if (IsSpawned) networkDebugHealthMode.Value = (byte)mode;
         else offlineDebugHealthMode = mode;
         debugHealClock = 0f;
@@ -63,7 +48,9 @@ public sealed class CombatHealth : NetworkBehaviour
             if (IsDead) TryRevive();
             else TryRestoreFullHealth();
         }
+        return true;
     }
+#endif
 
     private void UpdateDebugHealth()
     {
@@ -168,6 +155,8 @@ public sealed class CombatHealth : NetworkBehaviour
             SetDummyReaction(CombatReaction.None);
             return;
         }
+        // Death is authoritative at contact. Start its visual timer on release.
+        if (fatalDummyRiposte && InPair) return;
         dummyReactionRemaining -= Time.deltaTime * ReceivedImpactRate;
         if (IsDeathReaction(reaction))
         {
@@ -238,6 +227,9 @@ public sealed class CombatHealth : NetworkBehaviour
         SetPosturePressure(MaxPosture);
         consumedBreak = false;
         SetPostureBroken(true);
+#if UNITY_EDITOR || DEBUG
+        DevConsole.Record("Combat",name + " posture broken");
+#endif
         BrokenAt = ImpactClock;
         dummyBreakRemaining = BreakDuration;
     }
@@ -285,19 +277,24 @@ public sealed class CombatHealth : NetworkBehaviour
     private double shownClock = -1;
     private CombatHealth claimant;
     private bool consumedBreak;
+    // Only a fatal impact from this pair may outlive the dummy's posture break.
+    private bool fatalDummyRiposte;
+    internal bool RiposteVictimActive => IsPostureBroken || (fatalDummyRiposte && IsDead);
     internal float BreakTimeLeft => impactCombat != null ? impactCombat.GuardTimeLeft : dummyBreakRemaining;
     internal bool InPair => PairStart >= 0;
     private double PairStart => IsSpawned ? pairClock.Value : localClock;
     internal Vector3 PairForward => IsSpawned ? pairFacing.Value : localFacing;
     internal float PairAge => (float)(ImpactClock - PairStart);
     internal float PairSpeed => IsSpawned ? pairRate.Value : localRate;
-    internal const float Contact = 17f / 30f, Freeze = 0.105f, Length = 44f / 30f;
+    internal const float Contact = 17f / 30f, Freeze = 0.105f, Hold = 3f, Length = Contact + Hold + 19f / 30f;
     internal float PairTime
     {
         get
         {
             float elapsed = PairAge - Contact / PairSpeed;
-            return Mathf.Max(0, (PairAge - Mathf.Clamp(elapsed, 0, Freeze)) * PairSpeed);
+            if (elapsed < 0f) return Mathf.Max(0f, PairAge * PairSpeed);
+            float active = Mathf.Max(0f, elapsed - Freeze);
+            return Contact + Mathf.Min(active, Hold) + Mathf.Max(0f, active - Hold) * PairSpeed;
         }
     }
     internal bool ValidVictim => isActiveAndEnabled && !IsDead && IsPostureBroken &&
@@ -330,7 +327,11 @@ public sealed class CombatHealth : NetworkBehaviour
             PairTime < Contact || !float.IsFinite(damage) || damage <= 0) return false;
         consumedBreak = true;
         if (!TryApplyDamage(damage)) return false;
-        if (IsDead) RegisterDamageReaction(actor.transform, damage, true, false);
+        if (IsDead)
+        {
+            fatalDummyRiposte = trainingDummy && ClaimedBy(actor);
+            RegisterDamageReaction(actor.transform, damage, true, false);
+        }
         return true;
     }
     internal void FinishRiposte(CombatHealth actor)
@@ -348,6 +349,7 @@ public sealed class CombatHealth : NetworkBehaviour
         if (!InPair || !CanModifyHealth()) return;
         var other = claimant;
         claimant = null;
+        fatalDummyRiposte = false;
         SetPair(-1, Vector3.zero, 1);
         if (other != null && other.InPair) other.SetPair(-1, Vector3.zero, 1);
         if (consumedBreak && IsPostureBroken) CompletePostureBreak();
@@ -366,7 +368,7 @@ public sealed class CombatHealth : NetworkBehaviour
             impactAnimator.CrossFadeInFixedTime(state, attacker ? .11f : .075f, 0, time);
         }
         float after = PairAge - Contact / PairSpeed;
-        impactAnimator.speed = PairAge < 0 || (after >= 0 && after < Freeze) ? 0 : PairSpeed;
+        impactAnimator.speed = PairAge < 0 || (after >= 0 && after < Freeze) ? 0 : (after >= Freeze && after < Freeze + Hold ? 1f : PairSpeed);
         var info = impactAnimator.GetCurrentAnimatorStateInfo(0);
         if (!impactAnimator.IsInTransition(0) && info.fullPathHash == state)
         {
@@ -381,13 +383,13 @@ public sealed class CombatHealth : NetworkBehaviour
     private bool dummyPaired;
     private void UpdateVictim()
     {
-        if (InPair && CanModifyHealth() && (IsDead || !isActiveAndEnabled || PairTime > Length + .2f ||
+        if (InPair && CanModifyHealth() && ((IsDead && !fatalDummyRiposte) || !isActiveAndEnabled || PairTime > Length + .2f ||
             (impactCombat == null || !impactCombat.PerformingRiposte) &&
             (claimant == null || !claimant.InPair || claimant.IsDead || !claimant.isActiveAndEnabled ||
-             !IsPostureBroken || DummyReaction != CombatReaction.None)))
+             !RiposteVictimActive || (DummyReaction != CombatReaction.None && !fatalDummyRiposte))))
             ReleasePair();
         if (impactCombat != null) return;
-        if (InPair && !IsDead)
+        if (InPair && (!IsDead || trainingDummy))
         {
             dummyPaired = true;
             if (CanModifyHealth()) transform.rotation = Quaternion.RotateTowards(transform.rotation,
@@ -678,6 +680,9 @@ public sealed class CombatHealth : NetworkBehaviour
         float previousHealth,
         float newHealth)
     {
+#if UNITY_EDITOR || DEBUG
+        if (newHealth < previousHealth) DevConsole.Record("Damage", $"{name}  {previousHealth:F1} -> {newHealth:F1}");
+#endif
         HealthChanged?.Invoke(newHealth, MaxHealth);
 
         if (previousHealth > 0f && newHealth <= 0f)

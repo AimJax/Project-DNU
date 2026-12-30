@@ -7,7 +7,7 @@ using Unity.Netcode;
 [DisallowMultipleComponent]
 [RequireComponent(typeof(NetworkObject), typeof(PlayerMovement), typeof(PlayerInput))]
 [DefaultExecutionOrder(-50)]
-public sealed class PlayerCombat : NetworkBehaviour
+public sealed partial class PlayerCombat : NetworkBehaviour
 {
     private enum Phase : byte
     {
@@ -145,6 +145,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         var target = FindRiposte(selected, locked);
         if (target == null)
         {
+#if UNITY_EDITOR || DEBUG
+            DevConsole.RecordPhase(this,"Riposte rejected: " + riposteReason);
+#endif
             if (riposteReason.StartsWith("alignment")) alignmentResult = riposteReason;
             return false;
         }
@@ -187,8 +190,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (connected && Paired && victim != null && victim.isActiveAndEnabled &&
             health.PairTime >= CombatHealth.Length)
             victim.FinishRiposte(health);
-        if (victim == null || !victim.ClaimedBy(health) || !Paired || victim.IsDead ||
-            !victim.isActiveAndEnabled || !victim.IsPostureBroken || health.IsPostureBroken ||
+        if (victim == null || !victim.ClaimedBy(health) || !Paired ||
+            !victim.isActiveAndEnabled || !victim.RiposteVictimActive || health.IsPostureBroken ||
             health.PairTime >= CombatHealth.Length)
         {
             ReleaseRiposte();
@@ -310,16 +313,6 @@ public sealed class PlayerCombat : NetworkBehaviour
     private bool offlineInfiniteStamina;
     private bool InfiniteStamina => (Application.isEditor || Debug.isDebugBuild) &&
         (IsSpawned ? networkInfiniteStamina.Value : offlineInfiniteStamina);
-
-    private void ToggleInfiniteStamina()
-    {
-        if (!(Application.isEditor || Debug.isDebugBuild)) return;
-        if (Offline || (IsSpawned && IsServer && IsOwner)) ApplyInfiniteStaminaToggle();
-        else if (IsSpawned && IsOwner) ToggleInfiniteStaminaRpc();
-    }
-
-    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-    private void ToggleInfiniteStaminaRpc() => ApplyInfiniteStaminaToggle();
 
     private void ApplyInfiniteStaminaToggle()
     {
@@ -619,7 +612,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     [SerializeField] private Vector3 bladeBaseLocal, bladeTipLocal;
     private bool bladeReady, previousBladeValid;
     private int diagnosticSamples, diagnosticOverlaps, diagnosticHits, diagnosticRejected;
-    private bool diagnosticsVisible = true, previousDiagnosticChord;
+    internal bool diagnosticsVisible, showBlade, showBoxes, showWindow, showRiposte, showParry, hideTrail;
     private float nextDiagnosticSync;
     private float remoteDiagnosticFrame;
     private bool remoteDiagnosticActive, remoteBladeReady;
@@ -705,7 +698,7 @@ public sealed class PlayerCombat : NetworkBehaviour
         AnimatorStateInfo state = animator.IsInTransition(0) ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0);
         float frames = Current == Phase.Light ? 19f : Current == Phase.Light2 ? 15f : Current == Phase.Light3 ? 39f : 72f;
         float frame = state.normalizedTime * frames;
-        strikeTrail.emitting = inHand && state.fullPathHash == expectedAttackState && GetHitWindow(out float start, out float end, out _) && frame >= start - 2f && frame < end + 2f && CombinedImpactRate > 0.2f;
+        strikeTrail.emitting = !hideTrail && inHand && state.fullPathHash == expectedAttackState && GetHitWindow(out float start, out float end, out _) && frame >= start - 2f && frame < end + 2f && CombinedImpactRate > 0.2f;
     }
 
     public override void OnDestroy()
@@ -1068,6 +1061,9 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+#if UNITY_EDITOR || DEBUG
+        BeginEquipmentSync();
+#endif
         remoteBladeValid = false;
         remoteDiagnosticReceivedAt = -1f;
         pendingDamageReaction = CombatReaction.None;
@@ -1095,6 +1091,9 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+#if UNITY_EDITOR || DEBUG
+        EndEquipmentSync();
+#endif
         ReleaseRiposte();
         lastLight = -10;
         blockedPending = showingBrokenIdle = parried = showingFatigue = wasPaired = shownRecovery = false;
@@ -1150,29 +1149,6 @@ public sealed class PlayerCombat : NetworkBehaviour
             charging = false;
         }
 
-        if ((Application.isEditor || Debug.isDebugBuild) && (Offline || (IsSpawned && IsOwner)) && input != null)
-        {
-            bool chord = false, toggle = false, cycleHealth = false, toggleStamina = false;
-            foreach (var device in input.devices)
-            {
-                if (device is Keyboard keyboard)
-                {
-                    if (keyboard.f8Key.wasPressedThisFrame) toggle = true;
-                    if (keyboard.f9Key.wasPressedThisFrame) cycleHealth = true;
-                    if (keyboard.f10Key.wasPressedThisFrame) toggleStamina = true;
-                }
-                if (device is Gamepad pad && pad.leftStickButton.isPressed && pad.rightStickButton.isPressed)
-                {
-                    chord = true;
-                    if (pad.dpad.down.wasPressedThisFrame) cycleHealth = true;
-                    if (pad.dpad.left.wasPressedThisFrame) toggleStamina = true;
-                }
-            }
-            if (toggle || (chord && !previousDiagnosticChord && !cycleHealth && !toggleStamina)) diagnosticsVisible = !diagnosticsVisible;
-            if (cycleHealth && health != null) health.CycleDebugHealthMode();
-            if (toggleStamina) ToggleInfiniteStamina();
-            previousDiagnosticChord = chord;
-        }
         if (!CanTurn && localTurn != 0) CancelTurn();
         if (Current == Phase.Parry || Current == Phase.ParryReaction ||
             ReactionActive || IsGuardBrokenPhase || PerformingRiposte || Current == Phase.ParriedRecoil)
@@ -1596,6 +1572,20 @@ public sealed class PlayerCombat : NetworkBehaviour
         diagnosticLast = $"{(CombatBodyRegion)region}: {damage:F2} damage";
     }
 
+    private CombatHealth[] diagnosticTargets;
+    private CombatHurtbox[] diagnosticBoxes;
+    private float refreshBoxes;
+    private CombatHurtbox[] DiagnosticBoxes()
+    {
+        if (diagnosticBoxes == null || Time.unscaledTime >= refreshBoxes)
+        {
+            refreshBoxes = Time.unscaledTime + 1;
+            diagnosticTargets = FindObjectsByType<CombatHealth>();
+            diagnosticBoxes = FindObjectsByType<CombatHurtbox>();
+        }
+        return diagnosticBoxes;
+    }
+
     private void OnGUI()
     {
         if (!(Offline || (IsSpawned && IsOwner))) return;
@@ -1603,15 +1593,20 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (cam == null || !cam.isActiveAndEnabled) return;
         Rect viewport = cam.pixelRect;
         GUI.BeginGroup(new Rect(viewport.x, Screen.height - viewport.yMax, viewport.width, viewport.height));
+#if UNITY_EDITOR || DEBUG
+        MotionOverlay(cam);
+#endif
         DrawStaminaMeter(viewport);
         DrawPostureMeter(viewport);
-        if ((!Application.isEditor && !Debug.isDebugBuild) || !diagnosticsVisible)
+        if ((!Application.isEditor && !Debug.isDebugBuild) || !(diagnosticsVisible || showBlade || showBoxes || showWindow || showRiposte || showParry))
         {
             GUI.EndGroup();
             return;
         }
         bool remote = IsSpawned && !IsServer;
         bool active = remote ? remoteDiagnosticActive : DiagnosticWindowActive;
+        if (diagnosticsVisible || showWindow || showRiposte || showParry)
+        {
         GUILayout.BeginArea(new Rect(12, 12, Mathf.Max(1, Mathf.Min(420, viewport.width - 24)), remote ? 456 : 416), GUI.skin.box);
         GUILayout.Label("DNU — ANIMATION STRIKE DIAGNOSTICS");
         GUILayout.Label($"Authority: {(Offline ? "Offline" : IsServer ? "Server" : "Client")} | Blade: {(remote ? remoteBladeReady : bladeReady)} | Mask: {hurtboxMask}");
@@ -1627,25 +1622,24 @@ public sealed class PlayerCombat : NetworkBehaviour
         GUILayout.Label($"Animator frame: {diagnosticAnimatorFrame:F1} | Timer mismatch hits: {diagnosticOutsideHits}");
         GUILayout.Label($"Obstruction rejects: {diagnosticBlocked} | Assisted hits: {diagnosticAssistHits}");
         GUILayout.Label(diagnosticLast);
-        GUILayout.Label(remote ? remoteRiposte : RiposteDebug());
-        GUILayout.Label("Parry: " + parryDiagnostic);
+        if (showRiposte) GUILayout.Label(remote ? remoteRiposte : RiposteDebug());
+        if (showParry) GUILayout.Label("Parry: " + parryDiagnostic);
         if (health != null)
         {
             GUILayout.Label($"HP: {health.CurrentHealth:F1}/{health.MaxHealth:F0} | Test: {health.DebugHealthMode}");
-            GUILayout.Label("F9 / L3+R3+D-pad Down: cycle health mode");
         }
-        GUILayout.Label($"F10 / L3+R3+D-pad Left: Infinite stamina {(InfiniteStamina ? "ON" : "OFF")}");
         GUILayout.EndArea();
+        }
         // Draw the unmodified server sample first, then the live local pose on top.
         // These are diagnostic overlays only; EvaluateBlade remains server-authoritative.
-        if (remote && remoteBladeValid)
+        if (showBlade && remote && remoteBladeValid)
             DrawDiagnosticBlade(cam, remoteBladeBase, remoteBladeTip, new Color(1f, 0.55f, 0.12f));
-        if (bladeReady && sword != null)
+        if ((showBlade || showWindow && active) && bladeReady && sword != null)
             DrawDiagnosticBlade(cam, sword.TransformPoint(bladeBaseLocal), sword.TransformPoint(bladeTipLocal),
                 remote ? Color.green : active ? Color.red : Color.green);
-        foreach (CombatHurtbox box in FindObjectsByType<CombatHurtbox>())
+        if (showBoxes) foreach (CombatHurtbox box in DiagnosticBoxes())
         {
-            if (box.CharacterRoot == transform || box.HurtboxCollider == null || !box.HurtboxCollider.enabled) continue;
+            if (box == null || box.CharacterRoot == transform || box.HurtboxCollider == null || !box.HurtboxCollider.enabled) continue;
             Bounds bounds = box.HurtboxCollider.bounds;
             for (int i = 0; i < 8; i++)
             {
@@ -1658,9 +1652,9 @@ public sealed class PlayerCombat : NetworkBehaviour
                 }
             }
         }
-        foreach (CombatHealth target in FindObjectsByType<CombatHealth>())
+        if (showBoxes) foreach (CombatHealth target in diagnosticTargets)
         {
-            if (target == health) continue;
+            if (target == null || target == health) continue;
             Vector3 screen = cam.WorldToScreenPoint(target.transform.position + Vector3.up * 1.5f);
             if (screen.z <= 0 || !cam.pixelRect.Contains(new Vector2(screen.x, screen.y))) continue;
             screen.x -= viewport.x;
@@ -1775,6 +1769,9 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (sword.parent == seat)
             return;
         sword.SetParent(seat, false);
+#if UNITY_EDITOR || DEBUG
+        if (activeDefinition != null) { FitWeapon(seat); return; }
+#endif
         sword.localPosition = Vector3.zero;
         sword.localRotation = Quaternion.identity;
         sword.localScale = Vector3.one;
@@ -2179,6 +2176,9 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void SetPhase(Phase phase)
     {
+#if UNITY_EDITOR || DEBUG
+        if (phase != Current) DevConsole.RecordPhase(this, phase.ToString());
+#endif
         if (PerformingRiposte || (Paired && IsGuardBrokenPhase)) ReleaseRiposte();
         if (IsGuardBrokenPhase || phase == Phase.GuardBreak) SetRecoveryPose(false);
         if (phase != Phase.Parry && phase != Phase.BlockIdle && phase != Phase.BlockExit)

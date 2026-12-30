@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-public class ThirdPersonCamera : MonoBehaviour
+public partial class ThirdPersonCamera : MonoBehaviour
 {
     [Header("Target")]
     [SerializeField] private Transform target;
@@ -363,6 +363,11 @@ public class ThirdPersonCamera : MonoBehaviour
             out RaycastHit hit, desiredDistance, collisionMask, QueryTriggerInteraction.Ignore))
             actualDistance = Mathf.Max(0.1f, hit.distance - 0.05f);
 
+#if UNITY_EDITOR || DEBUG
+        debugPivot = pivotPosition;
+        debugDesired = pivotPosition + cameraOffset;
+        debugActualDistance = actualDistance;
+#endif
         transform.position = pivotPosition + direction * actualDistance;
         if (lockedTarget != null)
         {
@@ -382,6 +387,9 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private void OnGUI()
     {
+#if UNITY_EDITOR || DEBUG
+        ObstructionGraph();
+#endif
         if (lockedTarget == null || viewCamera == null || !viewCamera.enabled ||
             playerInput == null || !playerInput.inputIsActive ||
             Event.current.type != EventType.Repaint)
