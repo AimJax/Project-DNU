@@ -14,18 +14,14 @@ public class ChestUI : MonoBehaviour
     private sealed class ChestSession
     {
         public NetworkChest chest;
-
         public bool taking = true;
-
         public int chestIndex;
         public int inventoryIndex;
         public int openedFrame;
 
         public int Selected
         {
-            get => taking
-                ? chestIndex
-                : inventoryIndex;
+            get => taking ? chestIndex : inventoryIndex;
 
             set
             {
@@ -101,8 +97,6 @@ public class ChestUI : MonoBehaviour
         if (!chest.CanInteract(player.transform))
             return;
 
-        // X only opens the chest.
-        // Pressing it again does not close the menu.
         if (InventoryMenuFocus.IsOpen(
             player,
             InventoryMenuFocus.Menu.Chest))
@@ -148,7 +142,6 @@ public class ChestUI : MonoBehaviour
         {
             PlayerInput player = entry.Key;
             ChestSession session = entry.Value;
-
             NetworkChest chest = session.chest;
 
             if (player == null ||
@@ -163,6 +156,7 @@ public class ChestUI : MonoBehaviour
                 continue;
             }
 
+            // Prevent opening and closing on the same frame.
             if (session.openedFrame == Time.frameCount)
                 continue;
 
@@ -174,7 +168,9 @@ public class ChestUI : MonoBehaviour
                 if (!gamepadMode &&
                     device is Keyboard keyboard)
                 {
-                    if (keyboard.escapeKey.wasPressedThisFrame)
+                    // Keyboard E: close chest.
+                    // Escape is no longer used.
+                    if (keyboard.eKey.wasPressedThisFrame)
                     {
                         closeQueue.Add(player);
                         break;
@@ -298,7 +294,6 @@ public class ChestUI : MonoBehaviour
 
         int row = session.Selected / Columns;
         int column = session.Selected % Columns;
-
         int rowStart = row * Columns;
 
         int columnsInRow = Mathf.Min(
@@ -306,8 +301,6 @@ public class ChestUI : MonoBehaviour
             maxSlots - rowStart
         );
 
-        // Moving right from the chest edge
-        // enters the inventory panel.
         if (horizontal > 0 &&
             session.taking &&
             column == columnsInRow - 1)
@@ -316,8 +309,6 @@ public class ChestUI : MonoBehaviour
             return;
         }
 
-        // Moving left from the inventory edge
-        // enters the chest panel.
         if (horizontal < 0 &&
             !session.taking &&
             column == 0)
@@ -402,9 +393,7 @@ public class ChestUI : MonoBehaviour
             : 0;
 
         session.taking = taking;
-
-        session.Selected =
-            rowStart + column;
+        session.Selected = rowStart + column;
     }
 
     private void TransferSelected(
@@ -588,7 +577,6 @@ public class ChestUI : MonoBehaviour
             return;
 
         NetworkChest chest = session.chest;
-
         Rect viewport = cam.pixelRect;
 
         float width = Mathf.Min(
@@ -712,7 +700,7 @@ public class ChestUI : MonoBehaviour
         string controls =
             player.currentControlScheme == "Gamepad"
                 ? "[D-pad] Navigate   [A] Transfer   [B] Close"
-                : "[Left Click] Transfer 1 item   [Esc] Close";
+                : "[Left Click] Transfer 1 item   [E] Close";
 
         GUI.Label(
             new Rect(

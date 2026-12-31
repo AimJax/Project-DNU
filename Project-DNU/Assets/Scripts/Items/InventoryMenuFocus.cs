@@ -69,7 +69,7 @@ public static class InventoryMenuFocus
 
             state.players.Add(player, entry);
 
-            // Disable gameplay actions without unpairing devices.
+            // Disable gameplay without unpairing devices.
             player.currentActionMap = null;
         }
 
@@ -154,11 +154,43 @@ public static class InventoryMenuFocus
         return true;
     }
 
+    private static bool HasKeyboardGameplay()
+    {
+        foreach (PlayerInput player in PlayerInput.all)
+        {
+            if (!PlayerInteraction.HasLocalControl(player))
+                continue;
+
+            if (player.currentControlScheme != "KeyboardMouse")
+                continue;
+
+            if (player.currentActionMap == null)
+                continue;
+
+            if (player.currentActionMap.name == "Gameplay")
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasLocalPlayer()
+    {
+        foreach (PlayerInput player in PlayerInput.all)
+        {
+            if (PlayerInteraction.HasLocalControl(player))
+                return true;
+        }
+
+        return false;
+    }
+
     public static void RefreshCursor()
     {
         state.removeQueue.Clear();
 
         bool needsCursor = false;
+        bool keyboardReturning = false;
 
         foreach (var pair in state.players)
         {
@@ -178,10 +210,12 @@ public static class InventoryMenuFocus
                 continue;
             }
 
+            bool keyboardMode =
+                player.currentControlScheme == "KeyboardMouse";
+
             if (entry.menu.HasValue)
             {
-                if (player.currentControlScheme ==
-                    "KeyboardMouse")
+                if (keyboardMode)
                 {
                     needsCursor = true;
                 }
@@ -189,11 +223,18 @@ public static class InventoryMenuFocus
                 continue;
             }
 
-            // Prevent menu buttons from triggering gameplay
-            // immediately after closing a menu.
+            // Wait until menu buttons are released before
+            // restoring the gameplay action map.
             if (Time.frameCount <= entry.closedFrame ||
                 !MenuControlsReleased(player))
+            {
+                if (keyboardMode)
+                {
+                    keyboardReturning = true;
+                }
+
                 continue;
+            }
 
             player.currentActionMap = entry.previousActionMap;
 
@@ -205,6 +246,7 @@ public static class InventoryMenuFocus
             state.players.Remove(player);
         }
 
+        // A local keyboard player still has a menu open.
         if (needsCursor)
         {
             if (!state.cursorCaptured)
@@ -216,13 +258,44 @@ public static class InventoryMenuFocus
 
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
+
+            return;
         }
-        else if (state.cursorCaptured)
+
+        if (!state.cursorCaptured)
+            return;
+
+        // Restore gameplay cursor immediately, then repeat
+        // until the closing input has been released.
+        if (keyboardReturning || HasKeyboardGameplay())
+        {
+            if (!Application.isFocused)
+                return;
+
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+
+            if (!keyboardReturning)
+            {
+                state.cursorCaptured = false;
+            }
+
+            return;
+        }
+
+        // If the session ended, leave the cursor available
+        // for the session selection menu.
+        if (!HasLocalPlayer())
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+        else
         {
             Cursor.lockState = state.previousCursorLock;
             Cursor.visible = state.previousCursorVisible;
-
-            state.cursorCaptured = false;
         }
+
+        state.cursorCaptured = false;
     }
 }
