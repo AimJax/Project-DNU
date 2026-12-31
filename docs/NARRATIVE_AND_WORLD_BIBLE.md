@@ -1,7 +1,7 @@
 # Project Dos Numeros Unos — Narrative and World Bible
 
 **Baseline:** 31 December 2026  
-**Status:** Approved creative direction (Rizky); living design document, not an implementation specification.  
+**Status:** Narrative foundation complete (17/17 decisions, Rizky); living design document, not an implementation specification.  
 **Precedence:** This document supersedes conflicting narrative assumptions in [the initial concept](KONSEP_GAME_AWAL.md). Unresolved details are explicitly marked. Project DNU is a working title.
 
 ## 1. Identity and scope
@@ -49,7 +49,7 @@ Every ten years the king owes the demon hundreds of souls. The demon accepts sou
 
 Default means the demon takes his crown, the king dies and his soul is condemned to eternal suffering alongside the sacrificed souls. His terror is grounded in experience: on a previous occasion he was only one hour late. The demon opened a portal to actual hell, forced him through and repeatedly kicked him while laughing maniacally and warning him that this fate would inevitably follow nonpayment. The king witnessed the suffering there. This explains his fear but never excuses his choice.
 
-Publicly he appears powerful and majestic; privately he is terrified of the covenant. His exact name, reign length, political history and final confrontation remain open.
+Publicly he appears powerful and majestic; privately he is terrified of the covenant. His exact name, reign length, political history and exact final confrontation mechanics remain open. The brothers personally kill him after deliberately prolonging his suffering; they take satisfaction in revenge. His death leads to eternal damnation under the covenant, not the release of sacrificed souls.
 
 ## 6. Demon of Greed
 
@@ -81,9 +81,15 @@ Suggested connective events: official restrictions, inadequate assistance, wage 
 
 ## 9. Legendary mentor
 
-During their roaming the brothers encounter an elderly man who appears unremarkable but was once a renowned and exceptionally powerful warrior. His first defeat ended his legendary career and led to retirement. The person responsible for that defeat should connect to the central conflict, but the identity and mechanism are undecided.
+The elderly mentor is a blessed human, formerly a noble, undefeated continental champion and second-in-command to the king two royal generations before the current monarch. His formal title, name and exact age remain undecided; he is approximately four times the brothers' age.
 
-He recognizes the brothers' determination and trains them. Training, exploration and encounters develop their combat ability and introduce mechanics naturally. Both ultimately exceed his historical prime, not merely his elderly abilities. His name, appearance, fighting style, personal history, relationship with the Crown, reaction to their deterioration and final fate remain unresolved. A father-like bond and conflicted reaction to their growth are proposed, not fixed.
+His own king betrayed him through a covenant with the Demon of Greed: the king exchanged the champion's blessing for an extended lifespan. The champion suffered an overwhelming defeat with practically no meaningful resistance. His heart, drive, body and power were broken. Records of his existence were deliberately erased, leaving the current generation unaware of his former identity. The exact extraction mechanism, extent of residual power, chronology and methods of historical erasure require further development and Edrath compatibility review.
+
+The brothers encounter him while roaming. He initially trains them because of their grit and toughness, then recognizes their hidden natural combat talent. Their relationship develops into that of an uncle and his nephews, not a father-son relationship or merely a formal master-disciple arrangement.
+
+He continues training them as their psychological condition deteriorates and they become increasingly frightening. Beneath his genuine affection lies an unacknowledged desire to see the kingdom that betrayed him destroyed. He never verbally expresses or consciously embraces that desire; his continued instruction nevertheless enables their descent.
+
+He initially knows nothing about the current king's covenant. He learns alongside the brothers as they uncover evidence, but is unsurprised because of his own experience with royal supernatural corruption. Both brothers ultimately surpass his historical prime, not merely his diminished elderly abilities. His final fate remains undecided.
 
 ## 10. Narrative progression
 
@@ -103,7 +109,9 @@ The following order of motivations is approved. Exact chapters, quests, transiti
 | Emptiness | They return to their childhood home; their subsequent whereabouts are unknown. |
 
 ### Investigation and pacing
-The shrine is an early meaningful discovery, not the endpoint of a prolonged slow investigation. Suggested clues include weathered reliefs of rulers and an orb, depictions of desiccated victims, incomplete inscriptions, historical records of incidents approximately ten years apart and testimony from former soldiers or officials. These are proposed connective material. The exact mechanism by which the brothers witness hell is unresolved and must not grant them supernatural authority.
+The shrine is an early meaningful discovery, not the endpoint of a prolonged slow investigation. Suggested clues include weathered reliefs of rulers and an orb, depictions of desiccated victims, incomplete inscriptions, historical records of incidents approximately ten years apart and testimony from former soldiers or officials. These are proposed connective material. The Demon of Greed forces the brothers to witness their actual parents in hell purely for entertainment, secretly observing their reactions without their knowledge. Initially their parents are unaware of their presence; subsequently they recognize their sons and plead for help. The brothers cannot intervene or rescue them. No bargain, recruitment or prophecy motivates this encounter. The precise supernatural mechanism remains unresolved and must not grant them supernatural authority.
+
+The campaign spans approximately three to five in-universe years. Both brothers surpass the mentor's historical prime through natural aptitude, physical conditioning, relentless training, combat experience and obsessive determination, without receiving a supernatural blessing. Exact elapsed time and time skips remain undecided. This is distinct from the approximately 25-hour gameplay target.
 
 The user rejected slow, boring pacing. Keep discoveries, exploration, combat, character interactions and emotional reversals moving. A roughly 45–60 minute prologue and the previously proposed act allocations are only planning hypotheses; validate through actual narrative and gameplay design. Preserve moments of beauty, humour and adventure so horror and tragedy retain their impact.
 
@@ -115,7 +123,7 @@ They become strong enough to destroy a kingdom, but never strong enough to save 
 
 ## 12. Fall of the kingdom
 
-The brothers ultimately condemn the king, nobles, officials and inner ruling circle without distinguishing individual guilt or innocence. Their vengeance is portrayed as moral deterioration, not proof that all officials deserve punishment. They destroy the ruling establishment and central political hierarchy themselves; ordinary citizens, villages, towns and households are not their targets. They do not seek a throne, successor government, reform programme or heroic recognition. The political aftermath and exact fate of the orb and demon remain open.
+The brothers ultimately condemn the king, nobles, officials and inner ruling circle without distinguishing individual guilt or innocence. Their vengeance is portrayed as moral deterioration, not proof that all officials deserve punishment. They destroy the ruling establishment and central political hierarchy themselves; ordinary citizens, villages, towns and households are not their targets. They do not seek a throne, successor government, reform programme or heroic recognition. The brothers personally kill the king, deliberately prolonging his suffering before ending his life and taking satisfaction in their revenge. He is condemned to hell under his covenant. His death does not release their parents or other sacrificed souls. The exact boss encounter, the political aftermath and the fate of the orb and demon remain open.
 
 ## 13. Single canonical ending
 
@@ -146,13 +154,33 @@ World reactivity is relatively static, inspired by Skyrim; laws and local NPC co
 
 ## 15. Open decisions and development priorities
 
-Established: identity, protagonists, family, occupation, tragedy, covenant premise, motivation sequence, mortal limits, destruction scope and canonical ending.
+Narrative foundation: 17/17 decisions established.
 
-Developing: king's exact powers and history; orb mechanics; demon mythology; shrine investigation; route to witnessing hell; mentor's personal story; chapter pacing; political aftermath.
+1. Game identity and atmosphere.
+2. Protagonists.
+3. Family and childhood.
+4. Occupation.
+5. Inciting tragedy.
+6. Antagonist's motivation.
+7. Motivation progression.
+8. Psychological deterioration.
+9. Mortal limitations.
+10. Kingdom's destruction.
+11. Final cinematic.
+12. Central themes.
+13. Mentor's history, relationship and training motivations.
+14. Discovery of the current king's covenant through progressive investigation.
+15. Revelation of hell, including the parents' recognition and the demon's secret observation.
+16. Extraordinary mortal rise to power across approximately three to five years.
+17. The brothers personally kill the king; his damnation does not undo the sacrifices.
+
+This completion applies to foundational narrative decisions only, not the finished script or campaign.
+
+Developing: exact investigation clues, blessing extraction and supernatural rules, king's powers, orb mechanics and fate, hell encounter mechanism, mentor's final fate, boss encounter, chapter pacing and political aftermath. The former king's extended lifespan and mentor's chronology require reconciliation with Edrath lore. No exact chronology beyond the two royal generations is locked.
 
 Pending: final names and title; geographic placement and era; political institutions; detailed magic rules; supporting cast and antagonists; factions and side quests; architecture and cultural design; soundtrack and cinematic production; final quest structure; production scope validation.
 
-Next recommended creative task: develop the legendary mentor as a character with an independent history, credible peak strength, meaningful defeat and coherent relationship to the brothers. No outcome for him is locked.
+Next creative phase: character development, beginning with the older brother, followed by the younger brother, mentor and current king; dedicated supernatural character development for the Demon of Greed follows. This order is a suggested workflow, not canon.
 
 ## 16. Governing theme
 
