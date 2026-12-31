@@ -231,6 +231,11 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 176022915}
   m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!4 &283538873 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 3597308487259627149, guid: c167cd5432233ed49b5bff341d801a2e, type: 3}
+  m_PrefabInstance: {fileID: 1868076233}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &290427506
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -2551,6 +2556,18 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 3597308487259627149, guid: c167cd5432233ed49b5bff341d801a2e, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 3597308487259627149, guid: c167cd5432233ed49b5bff341d801a2e, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3597308487259627149, guid: c167cd5432233ed49b5bff341d801a2e, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 8331495501802501106, guid: c167cd5432233ed49b5bff341d801a2e, type: 3}
       propertyPath: m_Name
       value: PF_LootChest
@@ -2971,14 +2988,14 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2142725466}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -4.218, y: 0.4, z: 6.8475}
+  m_LocalRotation: {x: 0, y: 1, z: 0, w: 0}
+  m_LocalPosition: {x: -4.218, y: 0, z: 6.8475}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 1868076234}
   m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 180, z: 0}
 --- !u!114 &2142725472
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2997,6 +3014,10 @@ MonoBehaviour:
   interactionDistance: 2.5
   startingItem: {fileID: 11400000, guid: 1604fda8e3cb82b44a98de5dacbe3f29, type: 2}
   startingQuantity: 5
+  lidPivot: {fileID: 283538873}
+  openAngle: -100
+  openDuration: 0.4
+  closeDuration: 0.35
 --- !u!114 &2142725473
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -1,4 +1,4 @@
-
+using System.Collections.Generic;
 using UnityEngine;
 using Unity.Netcode;
 using Unity.Collections;
@@ -23,8 +23,50 @@ public class NetworkChest :
     [Min(1)]
     public int startingQuantity = 1;
 
+    [Header("Lid Animation")]
+    public Transform lidPivot;
+
+    public float openAngle = -100f;
+
+    [Min(0.01f)]
+    public float openDuration = 0.4f;
+
+    [Min(0.01f)]
+    public float closeDuration = 0.35f;
+
     private PlayerInventory storage;
     private bool initialized;
+
+    private Quaternion closedRotation;
+    private float lidProgress;
+
+    private readonly HashSet<PlayerInput>
+        localViewers = new();
+
+    private sealed class RemoteViewer
+    {
+        public NetworkObject playerObject;
+        public double expiresAt;
+    }
+
+    private readonly Dictionary<ulong, RemoteViewer>
+        networkViewers = new();
+
+    private readonly List<ulong>
+        expiredViewers = new();
+
+    private NetworkVariable<bool> isLidOpen =
+        new NetworkVariable<bool>(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+    private const double ViewerRefreshInterval = 1.0;
+    private const double ViewerTimeout = 5.0;
+
+    private bool viewerRequestSent;
+    private double nextViewerRefresh;
 
     public Transform InteractionPoint => transform;
 
@@ -34,6 +76,30 @@ public class NetworkChest :
     {
         storage = GetComponent<PlayerInventory>();
         storage.maxSlots = maxSlots;
+
+        if (lidPivot != null)
+        {
+            closedRotation = lidPivot.localRotation;
+        }
+    }
+
+    public override void OnNetworkSpawn()
+    {
+        localViewers.Clear();
+        networkViewers.Clear();
+        expiredViewers.Clear();
+
+        viewerRequestSent = false;
+        nextViewerRefresh = 0.0;
+
+        if (IsServer)
+        {
+            isLidOpen.Value = false;
+        }
+
+        lidProgress = isLidOpen.Value ? 1f : 0f;
+
+        ApplyLidRotation();
     }
 
     protected override void OnNetworkPostSpawn()
@@ -42,6 +108,250 @@ public class NetworkChest :
         {
             InitializeLoot();
         }
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        localViewers.Clear();
+        networkViewers.Clear();
+        expiredViewers.Clear();
+
+        viewerRequestSent = false;
+        nextViewerRefresh = 0.0;
+
+        lidProgress = 0f;
+
+        ApplyLidRotation();
+    }
+
+    private void Update()
+    {
+        RefreshLocalViewers();
+
+        bool online = PlayerInteraction.OnlineSession;
+
+        if (online)
+        {
+            if (!IsSpawned)
+            {
+                AnimateLid(false);
+                return;
+            }
+
+            if (IsClient)
+            {
+                RefreshViewerRequest();
+            }
+
+            if (IsServer)
+            {
+                RefreshNetworkViewers();
+            }
+
+            AnimateLid(isLidOpen.Value);
+        }
+        else
+        {
+            AnimateLid(localViewers.Count > 0);
+        }
+    }
+
+    private void RefreshLocalViewers()
+    {
+        localViewers.RemoveWhere(
+            player =>
+                player == null ||
+                !PlayerInteraction.CanControlPlayer(player) ||
+                !InventoryMenuFocus.IsOpen(
+                    player,
+                    InventoryMenuFocus.Menu.Chest) ||
+                !CanInteract(player.transform)
+        );
+    }
+
+    private void RefreshViewerRequest()
+    {
+        if (NetworkManager == null ||
+            NetworkManager.ShutdownInProgress)
+            return;
+
+        bool hasViewers = localViewers.Count > 0;
+
+        double now =
+            Time.realtimeSinceStartupAsDouble;
+
+        if (hasViewers)
+        {
+            if (!viewerRequestSent ||
+                now >= nextViewerRefresh)
+            {
+                SetViewerRpc(true);
+
+                viewerRequestSent = true;
+
+                nextViewerRefresh =
+                    now + ViewerRefreshInterval;
+            }
+        }
+        else if (viewerRequestSent)
+        {
+            SetViewerRpc(false);
+
+            viewerRequestSent = false;
+            nextViewerRefresh = 0.0;
+        }
+    }
+
+    [Rpc(
+        SendTo.Server,
+        InvokePermission = RpcInvokePermission.Everyone
+    )]
+    private void SetViewerRpc(
+        bool viewing,
+        RpcParams rpcParams = default)
+    {
+        if (!IsServer || !IsSpawned)
+            return;
+
+        if (NetworkManager == null ||
+            NetworkManager.ShutdownInProgress)
+            return;
+
+        ulong senderID =
+            rpcParams.Receive.SenderClientId;
+
+        // A client may only close its own viewing session.
+        if (!viewing)
+        {
+            networkViewers.Remove(senderID);
+
+            UpdateNetworkLidState();
+
+            return;
+        }
+
+        if (!InteractionSecurity.TryValidateSender(
+            NetworkManager,
+            senderID,
+            out NetworkObject playerObject))
+            return;
+
+        if (!CanInteract(playerObject.transform))
+            return;
+
+        networkViewers[senderID] =
+            new RemoteViewer
+            {
+                playerObject = playerObject,
+
+                expiresAt =
+                    Time.realtimeSinceStartupAsDouble +
+                    ViewerTimeout
+            };
+
+        UpdateNetworkLidState();
+    }
+
+    private void RefreshNetworkViewers()
+    {
+        if (NetworkManager == null ||
+            NetworkManager.ShutdownInProgress)
+            return;
+
+        expiredViewers.Clear();
+
+        double now =
+            Time.realtimeSinceStartupAsDouble;
+
+        foreach (var pair in networkViewers)
+        {
+            ulong clientID = pair.Key;
+            RemoteViewer viewer = pair.Value;
+
+            if (viewer.playerObject == null ||
+                !viewer.playerObject.IsSpawned ||
+                !viewer.playerObject.gameObject.activeInHierarchy ||
+                viewer.playerObject.OwnerClientId != clientID ||
+                now >= viewer.expiresAt)
+            {
+                expiredViewers.Add(clientID);
+                continue;
+            }
+
+            if (!NetworkManager.ConnectedClients.TryGetValue(
+                clientID,
+                out var client))
+            {
+                expiredViewers.Add(clientID);
+                continue;
+            }
+
+            if (client.PlayerObject != viewer.playerObject ||
+                !CanInteract(viewer.playerObject.transform))
+            {
+                expiredViewers.Add(clientID);
+            }
+        }
+
+        foreach (ulong clientID in expiredViewers)
+        {
+            networkViewers.Remove(clientID);
+        }
+
+        UpdateNetworkLidState();
+    }
+
+    private void UpdateNetworkLidState()
+    {
+        if (!IsServer || !IsSpawned)
+            return;
+
+        bool shouldOpen = networkViewers.Count > 0;
+
+        if (isLidOpen.Value != shouldOpen)
+        {
+            isLidOpen.Value = shouldOpen;
+        }
+    }
+
+    private void AnimateLid(bool opening)
+    {
+        if (lidPivot == null)
+            return;
+
+        float target = opening ? 1f : 0f;
+
+        float duration = opening
+            ? openDuration
+            : closeDuration;
+
+        lidProgress = Mathf.MoveTowards(
+            lidProgress,
+            target,
+            Time.deltaTime /
+            Mathf.Max(0.01f, duration)
+        );
+
+        ApplyLidRotation();
+    }
+
+    private void ApplyLidRotation()
+    {
+        if (lidPivot == null)
+            return;
+
+        float smoothProgress = Mathf.SmoothStep(
+            0f,
+            1f,
+            lidProgress
+        );
+
+        float angle =
+            openAngle * smoothProgress;
+
+        lidPivot.localRotation =
+            closedRotation *
+            Quaternion.Euler(angle, 0f, 0f);
     }
 
     private void InitializeLoot()
@@ -105,7 +415,23 @@ public class NetworkChest :
             InitializeLoot();
         }
 
+        bool alreadyViewing =
+            InventoryMenuFocus.IsOpen(
+                player,
+                InventoryMenuFocus.Menu.Chest
+            );
+
+        if (alreadyViewing)
+            return;
+
         ChestUI.Open(player, this);
+
+        if (InventoryMenuFocus.IsOpen(
+            player,
+            InventoryMenuFocus.Menu.Chest))
+        {
+            localViewers.Add(player);
+        }
     }
 
     public bool TakeItem(
