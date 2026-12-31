@@ -283,3 +283,7 @@ Exactly four household members: Garen (54), Melaen (50), Kardaen (26), Loraen (2
 ## 20. Character development completion checkpoint
 
 72/72 core character decisions (100%): Kardaen Kharn, Loraen Kharn, Vaelthor Aurevath, Maelvorn Eldravar, Urzumai, Garen Kharn and Melaen Kharn. Narrative foundation remains 17/17 complete. Approximate planning estimates at this checkpoint: supernatural lore 40%, worldbuilding 25%, detailed campaign 20%, side content 0%. These are subjective planning estimates, not measured production completion. Supporting NPCs, exact visual assets, dialogue, animation and gameplay implementation remain separate. Proposed next phase: kingdom identity, geography, capital, political structure, economy, culture and social hierarchy; no new decisions in those areas are approved by this checkpoint.
+
+## 21. Kingdom foundation completion checkpoint
+
+All 20 kingdom foundation decisions approved. See [Edevane World Bible](EDEVANE_WORLD_BIBLE.md) for the complete record. Edevane on Othmere is the setting; the Kharn childhood home lies on the capital outskirts. House Eldravar ends as ruling dynasty, with an unrecognized illegitimate descendant surviving for a future game. Regional and settlement naming is next; no names or exact borders yet approved. Narrative foundation 17/17, core profiles 72/72, kingdom foundation 20/20. These are design milestones, not implementation completion.
