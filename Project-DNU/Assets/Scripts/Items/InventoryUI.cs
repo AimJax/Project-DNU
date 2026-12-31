@@ -7,11 +7,8 @@ public class InventoryUI : MonoBehaviour
 {
     private const int Columns = 5;
 
-    private readonly Dictionary<PlayerInput, int>
-        opened = new();
-
-    private readonly List<PlayerInput>
-        closeQueue = new();
+    private readonly Dictionary<PlayerInput, int> opened = new();
+    private readonly List<PlayerInput> closeQueue = new();
 
     private readonly List<(PlayerInput player, int index)>
         selectionQueue = new();
@@ -46,11 +43,8 @@ public class InventoryUI : MonoBehaviour
         RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Initialize()
     {
-        GameObject system =
-            new GameObject("Inventory UI");
-
+        GameObject system = new GameObject("Inventory UI");
         DontDestroyOnLoad(system);
-
         system.AddComponent<InventoryUI>();
     }
 
@@ -80,9 +74,7 @@ public class InventoryUI : MonoBehaviour
         }
 
         foreach (PlayerInput player in closeQueue)
-        {
             CloseInventory(player);
-        }
 
         foreach (PlayerInput player in PlayerInput.all)
         {
@@ -99,8 +91,7 @@ public class InventoryUI : MonoBehaviour
 
             foreach (InputDevice device in player.devices)
             {
-                if (!gamepadMode &&
-                    device is Keyboard keyboard)
+                if (!gamepadMode && device is Keyboard keyboard)
                 {
                     if (keyboard.iKey.wasPressedThisFrame)
                     {
@@ -119,24 +110,18 @@ public class InventoryUI : MonoBehaviour
 
                     if (keyboard.leftArrowKey.wasPressedThisFrame)
                         MoveSelection(player, -1, 0);
-
                     else if (keyboard.rightArrowKey.wasPressedThisFrame)
                         MoveSelection(player, 1, 0);
-
                     else if (keyboard.upArrowKey.wasPressedThisFrame)
                         MoveSelection(player, 0, -1);
-
                     else if (keyboard.downArrowKey.wasPressedThisFrame)
                         MoveSelection(player, 0, 1);
 
                     if (keyboard.eKey.wasPressedThisFrame)
-                    {
                         UseSelected(player);
-                    }
                 }
 
-                if (gamepadMode &&
-                    device is Gamepad gamepad)
+                if (gamepadMode && device is Gamepad gamepad)
                 {
                     if (gamepad.selectButton.wasPressedThisFrame)
                     {
@@ -162,21 +147,15 @@ public class InventoryUI : MonoBehaviour
 
                     if (gamepad.dpad.left.wasPressedThisFrame)
                         MoveSelection(player, -1, 0);
-
                     else if (gamepad.dpad.right.wasPressedThisFrame)
                         MoveSelection(player, 1, 0);
-
                     else if (gamepad.dpad.up.wasPressedThisFrame)
                         MoveSelection(player, 0, -1);
-
                     else if (gamepad.dpad.down.wasPressedThisFrame)
                         MoveSelection(player, 0, 1);
 
-                    // Xbox A: use selected item.
                     if (gamepad.buttonSouth.wasPressedThisFrame)
-                    {
                         UseSelected(player);
-                    }
                 }
             }
         }
@@ -228,8 +207,7 @@ public class InventoryUI : MonoBehaviour
 
         int maxSlots = Mathf.Max(1, inventory.maxSlots);
 
-        selected = Mathf.Clamp(
-            selected, 0, maxSlots - 1);
+        selected = Mathf.Clamp(selected, 0, maxSlots - 1);
 
         int row = selected / Columns;
         int column = selected % Columns;
@@ -245,8 +223,7 @@ public class InventoryUI : MonoBehaviour
         int targetIndex =
             targetRow * Columns + targetColumn;
 
-        if (targetIndex < 0 ||
-            targetIndex >= maxSlots)
+        if (targetIndex < 0 || targetIndex >= maxSlots)
             return;
 
         opened[player] = targetIndex;
@@ -260,9 +237,7 @@ public class InventoryUI : MonoBehaviour
         UseSlot(player, index);
     }
 
-    private void UseSlot(
-        PlayerInput player,
-        int index)
+    private void UseSlot(PlayerInput player, int index)
     {
         if (!PlayerInteraction.CanControlPlayer(player))
             return;
@@ -281,8 +256,7 @@ public class InventoryUI : MonoBehaviour
         if (inventory == null || itemUse == null)
             return;
 
-        if (index < 0 ||
-            index >= inventory.Items.Count)
+        if (index < 0 || index >= inventory.Items.Count)
             return;
 
         var entry = inventory.Items[index];
@@ -404,31 +378,22 @@ public class InventoryUI : MonoBehaviour
                 player, entry.Value);
 
             if (selected != entry.Value)
-            {
                 selectionQueue.Add((player, selected));
-            }
         }
 
         foreach (var selection in selectionQueue)
         {
             if (opened.ContainsKey(selection.player))
-            {
-                opened[selection.player] =
-                    selection.index;
-            }
+                opened[selection.player] = selection.index;
         }
     }
 
     private void DrawRectangle(Rect rect, Color color)
     {
         Color previousColor = GUI.color;
-
         GUI.color = color;
 
-        GUI.DrawTexture(
-            rect,
-            Texture2D.whiteTexture
-        );
+        GUI.DrawTexture(rect, Texture2D.whiteTexture);
 
         GUI.color = previousColor;
     }
@@ -451,8 +416,7 @@ public class InventoryUI : MonoBehaviour
         int maxSlots = Mathf.Max(1, inventory.maxSlots);
         int usedSlots = inventory.Items.Count;
 
-        selected = Mathf.Clamp(
-            selected, 0, maxSlots - 1);
+        selected = Mathf.Clamp(selected, 0, maxSlots - 1);
 
         Rect viewport = cam.pixelRect;
 
@@ -465,8 +429,7 @@ public class InventoryUI : MonoBehaviour
         if (width < 180f || height < 180f)
             return selected;
 
-        bool compact =
-            width < 400f || height < 400f;
+        bool compact = width < 400f || height < 400f;
 
         float padding = compact ? 8f : 20f;
         float gap = compact ? 3f : 6f;
@@ -483,16 +446,17 @@ public class InventoryUI : MonoBehaviour
 
         bool mouseAllowed = CanUseMouse(player);
 
-        GUI.BeginGroup(
-            new Rect(x, y, width, height));
+        GUI.BeginGroup(new Rect(x, y, width, height));
 
         DrawRectangle(
             new Rect(0, 0, width, height),
-            borderColor);
+            borderColor
+        );
 
         DrawRectangle(
             new Rect(2, 2, width - 4, height - 4),
-            panelColor);
+            panelColor
+        );
 
         titleStyle.fontSize = compact ? 16 : 23;
         textStyle.fontSize = compact ? 10 : 13;
@@ -500,19 +464,22 @@ public class InventoryUI : MonoBehaviour
         GUI.Label(
             new Rect(0, 4, width, compact ? 22 : 35),
             "INVENTORY",
-            titleStyle);
+            titleStyle
+        );
 
         GUI.Label(
             new Rect(0, compact ? 25 : 39, width, 20),
             $"{usedSlots} / {maxSlots} Slots",
-            textStyle);
+            textStyle
+        );
 
         float barWidth = width - padding * 2f;
         float barY = compact ? 44f : 67f;
 
         DrawRectangle(
             new Rect(padding, barY, barWidth, 4),
-            emptySlotColor);
+            emptySlotColor
+        );
 
         DrawRectangle(
             new Rect(
@@ -521,11 +488,13 @@ public class InventoryUI : MonoBehaviour
                 barWidth * Mathf.Clamp01(
                     (float)usedSlots / maxSlots),
                 4),
-            accentColor);
+            accentColor
+        );
 
         int rows = Mathf.Max(
             1,
-            Mathf.CeilToInt(maxSlots / (float)Columns));
+            Mathf.CeilToInt(maxSlots / (float)Columns)
+        );
 
         float gridHeight =
             height - header - footer -
@@ -547,8 +516,7 @@ public class InventoryUI : MonoBehaviour
                 Columns * slotWidth +
                 gap * (Columns - 1);
 
-            float startX =
-                (width - gridWidth) / 2f;
+            float startX = (width - gridWidth) / 2f;
 
             float actualGridHeight =
                 rows * slotHeight +
@@ -676,10 +644,19 @@ public class InventoryUI : MonoBehaviour
             slot.height - quantityHeight - 5
         );
 
-        if (content.width > 0 &&
-            content.height > 0)
+        // Center icon within the entire slot,
+        // without changing its original size.
+
+        Rect iconArea = new Rect(
+            slot.center.x - content.width / 2f,
+            slot.center.y - content.height / 2f,
+            content.width,
+            content.height
+        );
+
+        if (content.width > 0 && content.height > 0)
         {
-            if (!DrawIcon(content, entry.item.icon))
+            if (!DrawIcon(iconArea, entry.item.icon))
             {
                 GUI.Label(
                     content,
@@ -688,6 +665,8 @@ public class InventoryUI : MonoBehaviour
                 );
             }
         }
+
+        // Quantity remains in the bottom-right corner.
 
         GUI.Label(
             new Rect(
@@ -718,14 +697,9 @@ public class InventoryUI : MonoBehaviour
             emptySlotColor
         );
 
-        detailTitleStyle.fontSize =
-            compact ? 12 : 17;
-
-        detailTextStyle.fontSize =
-            compact ? 9 : 13;
-
-        useButtonStyle.fontSize =
-            compact ? 9 : 12;
+        detailTitleStyle.fontSize = compact ? 12 : 17;
+        detailTextStyle.fontSize = compact ? 9 : 13;
+        useButtonStyle.fontSize = compact ? 9 : 12;
 
         float top = compact ? 18f : 25f;
         float infoHeight = compact ? 16f : 22f;
@@ -803,10 +777,7 @@ public class InventoryUI : MonoBehaviour
                 top - 2f
             );
 
-            DrawRectangle(
-                useButton,
-                accentColor
-            );
+            DrawRectangle(useButton, accentColor);
 
             DrawRectangle(
                 new Rect(

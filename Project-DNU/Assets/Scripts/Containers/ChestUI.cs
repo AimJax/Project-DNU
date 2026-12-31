@@ -36,8 +36,7 @@ public class ChestUI : MonoBehaviour
     private readonly Dictionary<PlayerInput, ChestSession>
         openedChests = new();
 
-    private readonly List<PlayerInput>
-        closeQueue = new();
+    private readonly List<PlayerInput> closeQueue = new();
 
     private readonly Color panelColor =
         new Color(0.065f, 0.075f, 0.085f, 0.98f);
@@ -74,8 +73,7 @@ public class ChestUI : MonoBehaviour
         RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Initialize()
     {
-        GameObject system =
-            new GameObject("Chest UI");
+        GameObject system = new GameObject("Chest UI");
 
         DontDestroyOnLoad(system);
 
@@ -156,7 +154,6 @@ public class ChestUI : MonoBehaviour
                 continue;
             }
 
-            // Prevent opening and closing on the same frame.
             if (session.openedFrame == Time.frameCount)
                 continue;
 
@@ -168,8 +165,6 @@ public class ChestUI : MonoBehaviour
                 if (!gamepadMode &&
                     device is Keyboard keyboard)
                 {
-                    // Keyboard E: close chest.
-                    // Escape is no longer used.
                     if (keyboard.eKey.wasPressedThisFrame)
                     {
                         closeQueue.Add(player);
@@ -193,7 +188,6 @@ public class ChestUI : MonoBehaviour
                     device is not Gamepad gamepad)
                     continue;
 
-                // Xbox B: close chest.
                 if (gamepad.buttonEast.wasPressedThisFrame)
                 {
                     closeQueue.Add(player);
@@ -208,34 +202,24 @@ public class ChestUI : MonoBehaviour
                     continue;
 
                 if (gamepad.dpad.left.wasPressedThisFrame)
-                {
                     MoveSelection(player, session, -1, 0);
-                }
-                else if (gamepad.dpad.right.wasPressedThisFrame)
-                {
-                    MoveSelection(player, session, 1, 0);
-                }
-                else if (gamepad.dpad.up.wasPressedThisFrame)
-                {
-                    MoveSelection(player, session, 0, -1);
-                }
-                else if (gamepad.dpad.down.wasPressedThisFrame)
-                {
-                    MoveSelection(player, session, 0, 1);
-                }
 
-                // Xbox A: transfer one item.
+                else if (gamepad.dpad.right.wasPressedThisFrame)
+                    MoveSelection(player, session, 1, 0);
+
+                else if (gamepad.dpad.up.wasPressedThisFrame)
+                    MoveSelection(player, session, 0, -1);
+
+                else if (gamepad.dpad.down.wasPressedThisFrame)
+                    MoveSelection(player, session, 0, 1);
+
                 if (gamepad.buttonSouth.wasPressedThisFrame)
-                {
                     TransferSelected(player, session);
-                }
             }
         }
 
         foreach (PlayerInput player in closeQueue)
-        {
             CloseChest(player);
-        }
 
         InventoryMenuFocus.RefreshCursor();
     }
@@ -726,7 +710,8 @@ public class ChestUI : MonoBehaviour
         maxSlots = Mathf.Max(1, maxSlots);
 
         int rows = Mathf.CeilToInt(
-            maxSlots / (float)Columns);
+            maxSlots / (float)Columns
+        );
 
         float gap = 4f;
 
@@ -839,18 +824,39 @@ public class ChestUI : MonoBehaviour
                 slot.height * 0.30f
             );
 
-            GUI.Label(
-                new Rect(
-                    slot.x + 3,
-                    slot.y + 3,
-                    slot.width - 6,
-                    Mathf.Max(
-                        0,
-                        slot.height - quantityHeight - 5)
-                ),
-                item.item.itemName,
-                itemStyle
+            Rect content = new Rect(
+                slot.x + 3,
+                slot.y + 3,
+                slot.width - 6,
+                Mathf.Max(
+                    0,
+                    slot.height - quantityHeight - 5
+                )
             );
+
+            // Centered item icon.
+
+            Rect iconArea = new Rect(
+                slot.center.x - content.width / 2f,
+                slot.center.y - content.height / 2f,
+                content.width,
+                content.height
+            );
+
+            if (content.width > 0 &&
+                content.height > 0)
+            {
+                if (!DrawIcon(iconArea, item.item.icon))
+                {
+                    GUI.Label(
+                        content,
+                        item.item.itemName,
+                        itemStyle
+                    );
+                }
+            }
+
+            // Quantity in bottom-right corner.
 
             GUI.Label(
                 new Rect(
@@ -863,5 +869,55 @@ public class ChestUI : MonoBehaviour
                 quantityStyle
             );
         }
+    }
+
+    private bool DrawIcon(Rect area, Sprite sprite)
+    {
+        if (sprite == null ||
+            sprite.texture == null)
+            return false;
+
+        if (sprite.packed &&
+            (sprite.packingMode == SpritePackingMode.Tight ||
+             sprite.packingRotation != SpritePackingRotation.None))
+            return false;
+
+        Rect source = sprite.textureRect;
+
+        if (source.width <= 0 ||
+            source.height <= 0)
+            return false;
+
+        Texture2D texture = sprite.texture;
+
+        Rect uv = new Rect(
+            source.x / texture.width,
+            source.y / texture.height,
+            source.width / texture.width,
+            source.height / texture.height
+        );
+
+        float scale = Mathf.Min(
+            area.width / source.width,
+            area.height / source.height
+        );
+
+        float width = source.width * scale;
+        float height = source.height * scale;
+
+        Rect destination = new Rect(
+            area.x + (area.width - width) / 2f,
+            area.y + (area.height - height) / 2f,
+            width,
+            height
+        );
+
+        GUI.DrawTextureWithTexCoords(
+            destination,
+            texture,
+            uv
+        );
+
+        return true;
     }
 }
