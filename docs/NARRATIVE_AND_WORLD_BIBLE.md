@@ -12,7 +12,7 @@ The main story is linear and has exactly one canonical ending. Open-world freedo
 
 ## 2. Protagonists
 
-Two biological brothers, native to Edrath, ordinary human males in their twenties, separated by approximately three to four years. Names, exact ages and human subrace are undecided. They are recognizable as siblings but individually distinct. No divine heritage, chosen-one destiny, innate extraordinary powers or supernatural transformation. Their exceptional eventual strength is earned through training, experience and obsession.
+Two biological brothers, native to Edrath, ordinary human males in their twenties, separated by approximately three to four years. The brothers are Kardaen Kharn (26) and Loraen Kharn (22), ordinary unblessed Dravkhar. They are recognizable as siblings but individually distinct. No divine heritage, chosen-one destiny, innate extraordinary powers or supernatural transformation. Their exceptional eventual strength is earned through training, experience and obsession.
 
 ### Older brother
 Before the tragedy: calm, observant, quietly confident, protective, patient with ordinary people, affectionate through actions, dry humour, relaxed among friends and family. He dislikes cruelty and injustice and tends to take excessive responsibility. His ambitions are modest.
@@ -49,7 +49,7 @@ Every ten years the king owes the demon hundreds of souls. The demon accepts sou
 
 Default means the demon takes his crown, the king dies and his soul is condemned to eternal suffering alongside the sacrificed souls. His terror is grounded in experience: on a previous occasion he was only one hour late. The demon opened a portal to actual hell, forced him through and repeatedly kicked him while laughing maniacally and warning him that this fate would inevitably follow nonpayment. The king witnessed the suffering there. This explains his fear but never excuses his choice.
 
-Publicly he appears powerful and majestic; privately he is terrified of the covenant. His exact name, reign length, political history and exact final confrontation mechanics remain open. The brothers personally kill him after deliberately prolonging his suffering; they take satisfaction in revenge. His death leads to eternal damnation under the covenant, not the release of sacrificed souls.
+Maelvorn Eldravar was once publicly majestic, but has not appeared publicly for ten years. His inner circle governs in his absence. See section 17 for his approved profile and royal chronology. Final confrontation mechanics remain open. The brothers personally kill him after deliberately prolonging his suffering; they take satisfaction in revenge. His death leads to eternal damnation under the covenant, not the release of sacrificed souls.
 
 ## 6. Demon of Greed
 
@@ -77,19 +77,19 @@ On the day of the sacrifice the brothers are away working overtime. Their absenc
 
 Suggested staging (not locked): father in his usual chair reading, mother beside the stove holding a ladle, four plates prepared, favourite meal still warm, a small gift dropped on arrival. The brothers initially respond with confusion and grief rather than a revenge speech. Warm familiar lighting and restrained sound are preferred. Exact dialogue, poses and shot durations remain open.
 
-Suggested connective events: official restrictions, inadequate assistance, wage deductions and a royal celebration at the completed monument. These illustrate institutional indifference but are not mandatory scenes.
+Suggested connective events: official restrictions, inadequate assistance, wage deductions and a celebration at the completed monument presided over by someone other than the absent king. These illustrate institutional indifference but are not mandatory scenes.
 
 ## 9. Legendary mentor
 
-The elderly mentor is a blessed human, formerly a noble, undefeated continental champion and second-in-command to the king two royal generations before the current monarch. His formal title, name and exact age remain undecided; he is approximately four times the brothers' age.
+Vaelthor Aurevath is a 116-year-old Golmaen whose inherited Divine Strength was forcibly removed. He was a noble, undefeated continental champion and royal second-in-command to Aldrath Eldravar. His formal title remains open.
 
-His own king betrayed him through a covenant with the Demon of Greed: the king exchanged the champion's blessing for an extended lifespan. The champion suffered an overwhelming defeat with practically no meaningful resistance. His heart, drive, body and power were broken. Records of his existence were deliberately erased, leaving the current generation unaware of his former identity. The exact extraction mechanism, extent of residual power, chronology and methods of historical erasure require further development and Edrath compatibility review.
+His own king betrayed him through a covenant with the Demon of Greed: the king exchanged the champion's blessing for an extended lifespan. The champion suffered an overwhelming defeat with practically no meaningful resistance. His heart, drive, body and power were broken. Records of his existence were deliberately erased, leaving the current generation unaware of his former identity. The approved downfall sequence and residual capabilities are detailed in section 17.
 
 The brothers encounter him while roaming. He initially trains them because of their grit and toughness, then recognizes their hidden natural combat talent. Their relationship develops into that of an uncle and his nephews, not a father-son relationship or merely a formal master-disciple arrangement.
 
 He continues training them as their psychological condition deteriorates and they become increasingly frightening. Beneath his genuine affection lies an unacknowledged desire to see the kingdom that betrayed him destroyed. He never verbally expresses or consciously embraces that desire; his continued instruction nevertheless enables their descent.
 
-He initially knows nothing about the current king's covenant. He learns alongside the brothers as they uncover evidence, but is unsurprised because of his own experience with royal supernatural corruption. Both brothers ultimately surpass his historical prime, not merely his diminished elderly abilities. His final fate remains undecided.
+He initially knows nothing about the current king's covenant. He learns alongside the brothers as they uncover evidence, but is unsurprised because of his own experience with royal supernatural corruption. Both brothers ultimately surpass his historical prime, not merely his diminished elderly abilities. He survives undisturbed in his secluded riverside home.
 
 ## 10. Narrative progression
 
@@ -176,14 +176,64 @@ Narrative foundation: 17/17 decisions established.
 
 This completion applies to foundational narrative decisions only, not the finished script or campaign.
 
-Developing: exact investigation clues, blessing extraction and supernatural rules, king's powers, orb mechanics and fate, hell encounter mechanism, mentor's final fate, boss encounter, chapter pacing and political aftermath. The former king's extended lifespan and mentor's chronology require reconciliation with Edrath lore. No exact chronology beyond the two royal generations is locked.
+Developing: investigation clues, supernatural rules, orb mechanics and fate, hell encounter mechanism, boss encounter, chapter pacing and political aftermath. The approved mentor and royal chronology is in section 17.
 
-Pending: final names and title; geographic placement and era; political institutions; detailed magic rules; supporting cast and antagonists; factions and side quests; architecture and cultural design; soundtrack and cinematic production; final quest structure; production scope validation.
+Pending: remaining character names and game title; geographic placement and era; political institutions; detailed magic rules; supporting cast and antagonists; factions and side quests; architecture and cultural design; soundtrack and cinematic production; final quest structure; production scope validation.
 
-Next creative phase: character development, beginning with the older brother, followed by the younger brother, mentor and current king; dedicated supernatural character development for the Demon of Greed follows. This order is a suggested workflow, not canon.
+Character development: 48/72 core decisions (four central profiles complete); next is the Demon of Greed, followed by the parents. This is a planning metric, not asset or script completion.
 
 ## 16. Governing theme
 
 Mechanically, DNU is a power fantasy. Narratively, it is a tragedy. The player gains satisfying mastery as the brothers lose their former happiness and moral restraint. Their loyalty to one another endures. The opening presents happiness without power; the ending presents power without happiness.
 
 This is a living DNU-specific narrative baseline. Do not promote unresolved demonology or magic into universal Edrath canon without separate approval.
+
+## 17. Approved character profiles and historical expansion — 31 December 2026
+
+This section records the latest approved decisions and supersedes any conflicting earlier proposal. Universal Golmaen canon is maintained in [Edrath Humanity](https://github.com/AimJax/Edrath-Development/blob/main/docs/peoples/Humanity.md). Names are approved; literal Edraen etymologies are not established.
+
+### Kardaen Kharn
+- Older brother, 26 at opening, 29–31 at ending; Dravkhar, 185 cm, 84 kg initially. Fair weathered skin, brown swept-back hair, deep hazel eyes, angular ruggedly handsome face, neat stubble, broad shoulders and manual-labour musculature.
+- Initially calm, attentive, quietly confident, protective, dry humour and affectionate through actions. Later sinister, calculating, cold, unnervingly composed; longer swept-back hair, heavier stubble, prolonged stare and heavily conditioned physique. Not mute: articulate, capable of extended conversations, occasional profanity.
+- Analytical and methodical, learns through observation, repetition and refinement. Fears losing his brother; excessive responsibility and refusal to accept limitations become obsessive control. Enjoys fishing, woodworking, occasional cooking, landscapes and quiet family evenings.
+
+### Loraen Kharn
+- Younger brother, 22 at opening, 25–27 at ending; Dravkhar, 181 cm, 76 kg initially. Fair skin, casually textured brown hair, expressive hazel eyes, clean-shaven, lean athletic physique, infectious smile.
+- Initially charismatic, spontaneous, teasing, emotionally perceptive and affectionate. Later genuinely unhinged, irrational, unpredictable, foul-mouthed, morbidly humorous, with inappropriate laughter, dishevelled longer hair, irregular light stubble, restless gaze and disturbing grin.
+- Creative and intuitive; learns through experimentation and improvisation, reads emotions, finds unconventional solutions. Fears complete loneliness; impulsivity and disregard for consequences worsen into nihilism. Enjoys gambling with friends, drinking/socializing, musical instruments, exploration and making people laugh.
+
+Both remain recognizable biological siblings and unblessed mortals. Their bond and selective concern for ordinary people persist; their indiscriminate vengeance is directed at the ruling order. Neither pursues romance during the campaign; prior romantic histories unspecified. Neither intelligence style restricts gameplay classes. Gear and late-game appearance depend on player equipment choices; no mandatory late-game outfit. Starting civilian clothing details remain open. Hobbies are characterization, not mandatory mechanics.
+
+### Golmaen in DNU
+Rare divine-descended humans, approximately one per 10,000 Dravkhar. Normal fertility; Golmaen parents produce Golmaen children; Golmaen–Dravkhar offspring have 30% Golmaen probability. Maximum natural lifespan 160 years. Exceptional inherited physiology (Captain America benchmark) and guaranteed inherited divine blessing. Golden-amber eyes, bronze-black hair, warm ivory to bronze skin, imposing natural proportions and extraordinary social prestige without attention-seeking. Manifestations vary by genetics and chance, including Divine Strength, Divine Magic rivaling an Elder High Elf, Divine Intellect; multiple possible. Blessing can be removed by supernatural intervention without rewriting ancestry. Detailed universal rules are in Edrath Humanity.
+
+### Vaelthor Aurevath — The Forgotten Champion
+Golmaen, 116 at opening, 198 cm, 94 kg now, 118 kg at prime. Golden-amber eyes, shoulder-length swept-back silver-white hair, thick maintained silver beard, weathered distinguished face, broad frame with diminished musculature, slightly stooped at rest but commanding upright. Former Divine Strength only; no Divine Magic or Divine Intellect. Master of all melee weapons. Still overwhelmingly strong by ordinary standards despite age and lost blessing; his former prime is vastly superior to his current condition. Both brothers eventually surpass that historical prime.
+- Prime approximately 45; downfall at 49 (interpretation of almost 50); approximately 67 years of retirement before meeting brothers.
+- Former high noble, undefeated continental champion and royal second-in-command. Imposing in prime; now a sneering, sarcastic, playful uncle with affectionate insults and hidden caring. Lives in a self-built secluded house near a river, genuinely cultivating peace of mind. No hidden fortune, title, estate or influence.
+- Fears losing his peace; unresolved resentment and concealed affection for the brothers coexist. Continues training them partly because of an unconscious desire for the kingdom's ruin, never consciously or verbally embracing it. Survives undisturbed at home after the campaign.
+
+#### The fall of Vaelthor
+1. At age approximately 49, Vaelthor meets Aldrath at their favourite secluded chess pavilion, a familiar place for chess and conversation.
+2. Demon of Greed reveals the covenant while Aldrath watches silently, coldly, with slight remorse but mostly indifference.
+3. Vaelthor fights back at full blessed strength; his resistance has no significant effect. The demon effortlessly overpowers him and genuinely enjoys the encounter.
+4. Only after defeating him, the demon forcibly extracts his Divine Strength while he lies defeated, using supernatural contact at his chest. His inherited Golmaen biology remains.
+5. Demon transports him to an arbitrary location in a dense forest. He lies severely injured for almost a week, alone; by luck no predators encounter him. His remaining physiology enables survival.
+6. Returns to civilization in filthy, damaged armour, ungroomed and covered in grime; mistaken for a beggar or knight impersonator. No supernatural memory erasure. His changed appearance explains immediate nonrecognition; deliberate destruction of records and decades of elapsed time explain later obscurity.
+7. Sees the castle but turns away without approaching. Returns to the forest and builds his riverside home. Wealth, estates, titles, authority and historical records are erased by the king. Gradually achieves genuine peace.
+8. Aldrath is murdered by his throne-hungry sons not long after the covenant; extended lifespan did not confer invulnerability. Exact granted years unspecified.
+
+### House Eldravar — Three royal generations
+- Aldrath Eldravar: traded Vaelthor's blessing for extended longevity, then murdered by his sons shortly afterwards.
+- Vareth Eldravar: one of those sons, succeeded to the throne, corrupt as Maelvorn but administratively competent; stable economy and no wars during his reign. Ruled successfully until old age. Never knew the demon existed; would have made a covenant if given the chance.
+- Maelvorn Eldravar: competed with siblings to prove himself worthy to Vareth; begged the Demon of Greed for power. Orb granted apparent extraordinary merit; Vareth genuinely selected him as successor, unaware of the covenant. Public succession legitimate in appearance.
+
+### Maelvorn Eldravar — The Fallen Sovereign
+Dravkhar, 64 at opening, ascended at 29, reign 35 years; 183 cm, 81 kg in prime, 114 kg now. Formerly handsome, athletic, groomed and majestic royal prince; now balding with long neglected hair, bulging stomach, sagging chest, slouch, puffy eye bags and red alcoholic nose. Conventional royal martial training in youth but fundamentally dependent on orb, not a legendary personal warrior.
+- First roughly two decades formidable and seemingly indomitable. Orb secretly extracts souls during conquests; soldiers are unaware of the actual cause of effortless victories. Neighbouring kingdoms fear him and rumours circulate. Final conquest celebration ten years before campaign (age 54) is his last public appearance. Peace follows deterrence.
+- Subsequent decade: mental deterioration, no meaningful governance; inner circle governs and rampant corruption follows. Private life is sexual indulgence and idleness, interrupted by episodes of madness remembering the orb and pact. Former personality completely gone, no flashes of old brilliance. Loves and despises orb, fears eternal damnation. Too mentally deteriorated to consider another war at tribute deadline, sacrifices citizens instead.
+- Final confrontation: invokes royal authority as entitlement, then breaks down into desperation and pleading. Brothers personally kill him; damnation follows. Exact encounter mechanics unresolved.
+- Queen and legitimate sons perish in the brothers' destruction of the ruling establishment; Loraen laughs maniacally. One illegitimate toddler fathered with a maid survives because brothers are unaware of his ancestry. House Eldravar ends as ruling dynasty, not bloodline. Child's future is reserved for another game; no sequel teaser or change to DNU's dining-table ending. Maid's fate and child's name remain open.
+
+### Remaining decisions
+Demon of Greed: sadistic, talkative, playful, unpredictable, genuinely entertained by mortal suffering; singular embodiment versus specialized demon remains undecided. Parents' profiles pending. Kingdom name/location, exact orb limits and fate, supernatural hierarchy, detailed campaign, dialogue, supporting cast and assets remain open. No new gameplay implementation is claimed. 
