@@ -194,6 +194,7 @@ GameObject:
   - component: {fileID: 4588156446065765859}
   - component: {fileID: 6145298734109256671}
   - component: {fileID: -3965316969352908193}
+  - component: {fileID: 7380026866784079762}
   m_Layer: 3
   m_Name: PF_Player
   m_TagString: Untagged
@@ -599,6 +600,23 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerItemUse
   ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &7380026866784079762
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1616471208814355239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5cb4c25eb2bb813419c5a3130183f7e2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerItemDrop
+  ShowTopMostFoldoutHeaderGroup: 1
+  dropDistance: 1.2
+  groundMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
 --- !u!1 &2037324715735454167
 GameObject:
   m_ObjectHideFlags: 0

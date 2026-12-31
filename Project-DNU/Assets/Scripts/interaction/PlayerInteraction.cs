@@ -32,7 +32,8 @@ public class PlayerInteraction : MonoBehaviour
     private static void InitializeSystem()
     {
         GameObject system = new GameObject(
-            "Universal Interaction System");
+            "Universal Interaction System"
+        );
 
         DontDestroyOnLoad(system);
 
@@ -220,6 +221,20 @@ public class PlayerInteraction : MonoBehaviour
             if (!entry.target.CanInteract(
                 entry.player.transform))
                 continue;
+
+            // Floating prompt for item pickups.
+
+            if (entry.target is NetworkItemPickup pickup)
+            {
+                InteractionPrompt.DrawPickup(
+                    entry.player,
+                    pickup
+                );
+
+                continue;
+            }
+
+            // Preserve original prompts for doors and chests.
 
             InteractionPrompt.Draw(
                 entry.player,
