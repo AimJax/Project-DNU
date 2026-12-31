@@ -15,17 +15,19 @@ public static class CombatDamageResolver
         ResolveHit(hurtbox, attackerRoot, baseDamage, false, out appliedDamage, out _);
 
     public static bool TryResolveMeleeHit(CombatHurtbox hurtbox, Transform attackerRoot,
-        float baseDamage, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false, Vector3? contact = null, Vector3? incoming = null) =>
-        ResolveHit(hurtbox, attackerRoot, baseDamage, true, out appliedDamage, out defense, historicalMiss, contact, incoming);
+        float baseDamage, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false, Vector3? contact = null, Vector3? incoming = null, float? postureBaseDamage = null) =>
+        ResolveHit(hurtbox, attackerRoot, baseDamage, true, out appliedDamage, out defense, historicalMiss, contact, incoming, postureBaseDamage);
 
     private static bool ResolveHit(CombatHurtbox hurtbox, Transform attackerRoot,
-        float baseDamage, bool melee, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false, Vector3? contact = null, Vector3? incoming = null)
+        float baseDamage, bool melee, out float appliedDamage, out CombatDefenseResult defense, bool historicalMiss = false, Vector3? contact = null, Vector3? incoming = null, float? postureBaseDamage = null)
     {
         appliedDamage = 0f;
         defense = CombatDefenseResult.None;
         if (hurtbox == null || !hurtbox.isActiveAndEnabled ||
             hurtbox.HurtboxCollider == null || !hurtbox.HurtboxCollider.enabled) return false;
         if (float.IsNaN(baseDamage) || float.IsInfinity(baseDamage) || baseDamage <= 0f) return false;
+        float postureDamage = postureBaseDamage ?? baseDamage;
+        if (!float.IsFinite(postureDamage) || postureDamage <= 0f) return false;
         Transform targetRoot = hurtbox.CharacterRoot;
         if (targetRoot == null) return false;
         if (attackerRoot != null &&
@@ -51,12 +53,12 @@ public static class CombatDamageResolver
                 if (defense == CombatDefenseResult.Dodge) return true;
                 if (defense == CombatDefenseResult.Parry)
                 {
-                    if (attackerHealth != null) attackerHealth.AddPosturePressure(baseDamage * ParryPressureScale);
+                    if (attackerHealth != null) attackerHealth.AddPosturePressure(postureDamage * ParryPressureScale);
                     return true;
                 }
                 if (defense == CombatDefenseResult.Block)
                 {
-                    targetHealth.AddPosturePressure(baseDamage * BlockPressureScale);
+                    targetHealth.AddPosturePressure(postureDamage * BlockPressureScale);
                     regionalDamage *= defender.BlockDamageMultiplier;
                     if (regionalDamage <= 0.00001f)
                     {
@@ -73,7 +75,7 @@ public static class CombatDamageResolver
         // God mode reports would-be damage for the debug hit pipeline, without reducing HP.
         appliedDamage = targetHealth.DebugGodMode ? Mathf.Min(previousHealth, regionalDamage) : previousHealth - targetHealth.CurrentHealth;
         if (melee && appliedDamage > 0f && defense == CombatDefenseResult.None && !wasBroken)
-            targetHealth.AddPosturePressure(baseDamage * HitPressureScale);
+            targetHealth.AddPosturePressure(postureDamage * HitPressureScale);
         if (appliedDamage > 0f)
             targetHealth.RegisterDamageReaction(attackerRoot, baseDamage, wasBroken, defense == CombatDefenseResult.Block);
         return appliedDamage > 0f;

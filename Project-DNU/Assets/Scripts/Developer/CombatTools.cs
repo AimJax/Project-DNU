@@ -12,6 +12,19 @@ public sealed partial class PlayerCombat
         .Where(x => x.visual && x.visual.GetComponent<MeshFilter>() && x.visual.GetComponent<MeshRenderer>())
         .GroupBy(x => x.id).Where(g => g.Count()==1).Select(g => g.First()).OrderBy(x => x.id).ToArray();
     internal SwordDefinition Equipment => activeDefinition ?? Swords.FirstOrDefault(x => x.id == 0);
+    internal string WeaponBalanceInfo
+    {
+        get
+        {
+            SwordDefinition d = Equipment;
+            if (!d) return "No weapon balance definition";
+            return $"Light damage  {20f * d.lightDamageMultiplier:F1} / {30f * d.lightDamageMultiplier:F1} (finisher)    Heavy  {45f * d.heavyDamageMultiplier:F1}    Riposte  {riposteDamage * d.riposteDamageMultiplier:F1}\n" +
+                $"Stamina  light {lightStaminaCost * d.attackStaminaMultiplier:F1} / {finalLightStaminaCost * d.attackStaminaMultiplier:F1} / heavy {heavyStaminaCost * d.attackStaminaMultiplier:F1}\n" +
+                $"Attack speed  {d.attackSpeedMultiplier:P0}    Recovery duration  {d.recoveryDurationMultiplier:P0}    Posture  {d.postureDamageMultiplier:P0}\n" +
+                $"Hitstop light  {d.lightHitstopMultiplier:P0} / heavy  {d.heavyHitstopMultiplier:P0}    Impact feedback  {d.cameraImpactMultiplier:P0}\n" +
+                $"Parry  {parryWindowSeconds * 1000f:F0} ms    Movement and dodge unchanged";
+        }
+    }
     internal string EquipmentInfo => $"{Equipment?.displayName}   /   {(sword && sword.parent == handSocket ? "Drawn" : "Stowed")}   /   {Equipment?.Profile}";
     internal string Segment => $"Blade {(bladeTipLocal-bladeBaseLocal).magnitude:F3} m    Radius {bladeRadius:F3} m    Calibrated {bladeReady}";
     internal bool CanEquip => DevConsole.Enabled && (Offline || IsSpawned && IsServer) && health && !health.IsDead &&
@@ -69,7 +82,7 @@ public sealed partial class PlayerCombat
     internal string CombatInfo => $"{Current}    Combo {ComboIndex}    Frame {(Paired ? health.PairTime*30f : PhaseFrame):F1}    Buffered {queuedAttack}    Window {DiagnosticWindowActive}    Hitstop {HitstopActive}\n" +
         $"Block {GuardMovementActive}    Dodge {IsDodging}    Invulnerable {DodgeInvulnerable}    Paired {Paired}\n" +
         $"Parry {parryWindowSeconds*1000:F0} ms    {parryDiagnostic}\n" +
-        $"Stamina costs    Light {lightStaminaCost} / finisher {finalLightStaminaCost} / heavy {heavyStaminaCost} / roll {rollStaminaCost}\n" +
+        $"Stamina costs    Light {lightStaminaCost * SwordMultiplier(SwordStat.AttackStamina):F1} / finisher {finalLightStaminaCost * SwordMultiplier(SwordStat.AttackStamina):F1} / heavy {heavyStaminaCost * SwordMultiplier(SwordStat.AttackStamina):F1} / roll {rollStaminaCost}\n" +
         $"Reaction {CurrentReaction}    {RiposteDebug()}";
     internal string SyncInfo => $"{(IsSpawned && !IsServer ? remoteDiagnosticReceivedAt < 0 ? "Awaiting server" : $"Server frame {remoteDiagnosticFrame:F1}   sample age {(Time.unscaledTime-remoteDiagnosticReceivedAt)*1000:F0} ms" : "Local authority")}\n{parryDiagnostic}\n{diagnosticLast}";
     internal string Eligibility(CombatHealth target) => Paired ? "Paired" : !WeaponDrawn ? "Stowed" :

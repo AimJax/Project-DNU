@@ -108,6 +108,8 @@ internal sealed class EquipmentTab : IDevTab
         var p=c.P;
         c.Section("Active equipment");
         c.Info(p.EquipmentInfo+"\n"+p.Segment);
+        c.Section("Active weapon balance");
+        c.Info(p.WeaponBalanceInfo);
         c.Section("Registered weapons");
         foreach(var def in p.Swords){
             BeginHorizontal();

@@ -20,3 +20,13 @@ MonoBehaviour:
   seatOffset: {x: 0, y: -0.025, z: 0}
   seatEuler: {x: 0, y: 0, z: 0}
   radius: 0.03
+  lightDamageMultiplier: 1.2
+  heavyDamageMultiplier: 1.25
+  attackSpeedMultiplier: 0.9
+  recoveryDurationMultiplier: 1.15
+  attackStaminaMultiplier: 1.2
+  postureDamageMultiplier: 1.15
+  lightHitstopMultiplier: 1.1
+  heavyHitstopMultiplier: 1.15
+  cameraImpactMultiplier: 1.1
+  riposteDamageMultiplier: 1.2

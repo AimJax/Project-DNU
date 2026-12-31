@@ -203,7 +203,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         if (Flat(gap - health.PairForward * PairDistance).magnitude > .14f || Mathf.Abs(gap.y) > .2f ||
             Vector3.Angle(transform.forward, gap) > 12 || Vector3.Angle(victim.transform.forward, -gap) > 18 ||
             BlockedByEnvironment(transform.position + Vector3.up, victim.transform.position + Vector3.up, victim.transform) ||
-            !victim.CriticalHit(health, riposteDamage))
+            !victim.CriticalHit(health, riposteDamage * SwordMultiplier(SwordStat.RiposteDamage)))
         {
             alignmentResult = $"contact failed {gap.magnitude:F2}m";
             ReleaseRiposte();
@@ -216,8 +216,8 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         if (IsSpawned) CriticalFeedbackRpc(); else CriticalFeedback();
         BeginDefensiveHitstop(CombatHealth.Freeze);
         victim.ReceiveImpact(gap.normalized, .82f);
-        if (IsSpawned) ImpactPresentationRpc(point, gap.normalized, .78f);
-        else PresentImpact(point, gap.normalized, .78f);
+        if (IsSpawned) ImpactPresentationRpc(point, gap.normalized, .78f * SwordMultiplier(SwordStat.CameraImpact));
+        else PresentImpact(point, gap.normalized, .78f * SwordMultiplier(SwordStat.CameraImpact));
     }
 
     private readonly NetworkVariable<int> blockEvent = new();
@@ -366,7 +366,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
     {
         float cost = next == Phase.Heavy || next == Phase.HeavyRepeat || next == Phase.QuickHeavy
             ? heavyStaminaCost : next == Phase.Light3 ? finalLightStaminaCost : lightStaminaCost;
-        return TrySpendStamina(cost);
+        return TrySpendStamina(cost * SwordMultiplier(SwordStat.AttackStamina));
     }
 
     private void UpdateStamina()
@@ -654,7 +654,8 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         get
         {
             double left = (IsSpawned ? networkHitstopUntil.Value : offlineHitstopUntil) - CombatClock;
-            float duration = Current == Phase.Light ? 0.085f : Current == Phase.Light2 ? 0.075f : Current == Phase.Light3 ? 0.115f : 0.155f;
+            float duration = (Current == Phase.Light ? 0.085f : Current == Phase.Light2 ? 0.075f : Current == Phase.Light3 ? 0.115f : 0.155f) *
+                SwordMultiplier(Current == Phase.Heavy || Current == Phase.HeavyRepeat ? SwordStat.HeavyHitstop : SwordStat.LightHitstop);
             if (left <= 0) return 1f;
             float t = Mathf.Clamp01(1f - (float)left / duration);
             if (t < 0.12f) return Mathf.Lerp(1f, 0.035f, Mathf.SmoothStep(0f, 1f, t / 0.12f));
@@ -825,6 +826,47 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         return true;
     }
 
+    // Release builds use the unchanged baseline; developer equipment is compiled out.
+    private enum SwordStat : byte
+    {
+        LightDamage, HeavyDamage, AttackSpeed, RecoveryDuration, AttackStamina,
+        PostureDamage, LightHitstop, HeavyHitstop, CameraImpact, RiposteDamage
+    }
+    private float SwordMultiplier(SwordStat stat)
+    {
+#if UNITY_EDITOR || DEBUG
+        SwordDefinition def = Equipment;
+        if (def != null)
+        {
+            switch (stat)
+            {
+                case SwordStat.LightDamage: return def.lightDamageMultiplier;
+                case SwordStat.HeavyDamage: return def.heavyDamageMultiplier;
+                case SwordStat.AttackSpeed: return def.attackSpeedMultiplier;
+                case SwordStat.RecoveryDuration: return def.recoveryDurationMultiplier;
+                case SwordStat.AttackStamina: return def.attackStaminaMultiplier;
+                case SwordStat.PostureDamage: return def.postureDamageMultiplier;
+                case SwordStat.LightHitstop: return def.lightHitstopMultiplier;
+                case SwordStat.HeavyHitstop: return def.heavyHitstopMultiplier;
+                case SwordStat.CameraImpact: return def.cameraImpactMultiplier;
+                case SwordStat.RiposteDamage: return def.riposteDamageMultiplier;
+            }
+        }
+#endif
+        return 1f;
+    }
+    // The gameplay phase clock and Animator advance together in authored 30 FPS frames.
+    private float PhaseSpeedMultiplier =>
+        IsStrikePhase ? SwordMultiplier(SwordStat.AttackSpeed) :
+        Current == Phase.Recovery || Current == Phase.Recovery2 ?
+            1f / SwordMultiplier(SwordStat.RecoveryDuration) : 1f;
+    private float PostureDamageForStrike(float actualDamage)
+    {
+        float damageScale = SwordMultiplier(Current == Phase.Heavy || Current == Phase.HeavyRepeat
+            ? SwordStat.HeavyDamage : SwordStat.LightDamage);
+        return actualDamage / damageScale * SwordMultiplier(SwordStat.PostureDamage);
+    }
+
     private bool hitstopIssued;
     private bool IsStrikePhase => Current == Phase.Light || Current == Phase.Light2 || Current == Phase.Light3 || Current == Phase.Heavy || Current == Phase.HeavyRepeat;
 
@@ -845,7 +887,8 @@ public sealed partial class PlayerCombat : NetworkBehaviour
     {
         if (hitstopIssued) return;
         hitstopIssued = true;
-        float duration = Current == Phase.Light ? 0.085f : Current == Phase.Light2 ? 0.075f : Current == Phase.Light3 ? 0.115f : 0.155f;
+        float duration = (Current == Phase.Light ? 0.085f : Current == Phase.Light2 ? 0.075f : Current == Phase.Light3 ? 0.115f : 0.155f) *
+            SwordMultiplier(Current == Phase.Heavy || Current == Phase.HeavyRepeat ? SwordStat.HeavyHitstop : SwordStat.LightHitstop);
         if (IsSpawned) networkHitstopUntil.Value = CombatClock + duration;
         else offlineHitstopUntil = CombatClock + duration;
     }
@@ -1133,7 +1176,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
 
     private void Update()
     {
-        attackPlaybackRate = CombinedImpactRate * StrikeRate(attackPresentationElapsed * 30f);
+        attackPlaybackRate = CombinedImpactRate * PhaseSpeedMultiplier * StrikeRate(attackPresentationElapsed * 30f);
         if (Offline || (IsSpawned && IsServer))
         {
             UpdateStamina();
@@ -1167,7 +1210,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         }
         else PresentPhase();
         PresentTurn();
-        attackPlaybackRate = CombinedImpactRate * StrikeRate(attackPresentationElapsed * 30f);
+        attackPlaybackRate = CombinedImpactRate * PhaseSpeedMultiplier * StrikeRate(attackPresentationElapsed * 30f);
         if (animator != null) animator.speed = attackPlaybackRate;
         PolishPresentation();
         attackPresentationElapsed += Time.deltaTime * attackPlaybackRate;
@@ -1275,11 +1318,11 @@ public sealed partial class PlayerCombat : NetworkBehaviour
     {
         switch (Current)
         {
-            case Phase.Light: start = 10; end = 15; damage = 20; return true;
-            case Phase.Light2: start = 6; end = 11; damage = 20; return true;
-            case Phase.Light3: start = 10; end = 16; damage = 30; return true;
+            case Phase.Light: start = 10; end = 15; damage = 20 * SwordMultiplier(SwordStat.LightDamage); return true;
+            case Phase.Light2: start = 6; end = 11; damage = 20 * SwordMultiplier(SwordStat.LightDamage); return true;
+            case Phase.Light3: start = 10; end = 16; damage = 30 * SwordMultiplier(SwordStat.LightDamage); return true;
             case Phase.Heavy:
-            case Phase.HeavyRepeat: start = 35; end = 41; damage = 45; return true;
+            case Phase.HeavyRepeat: start = 35; end = 41; damage = 45 * SwordMultiplier(SwordStat.HeavyDamage); return true;
             default: start = end = damage = 0; return false;
         }
     }
@@ -1437,7 +1480,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
             swingTargets.Add(entry.Key);
             var contact = new PendingContact
             {
-                Hurtbox = entry.Value, Damage = damage, Assisted = assisted,
+                Hurtbox = entry.Value, Damage = damage, PostureDamage = PostureDamageForStrike(damage), Assisted = assisted,
                 Time = CombatClock, Due = CombatClock + ContactGrace,
                 Point = entry.Value.HurtboxCollider.ClosestPoint(sword.position),
                 Incoming = previousBladeValid && (sword.TransformPoint(bladeTipLocal) - (previousGrip + previousSwordRotation * bladeTipLocal)).sqrMagnitude > .00001f
@@ -1472,7 +1515,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
             pendingContacts.RemoveAt(i);
             if (valid && defender.TryConfirmDeflection(contact.Time))
             {
-                if (health != null) health.AddPosturePressure(contact.Damage * 1.5f);
+                if (health != null) health.AddPosturePressure(contact.PostureDamage * 1.5f);
                 ReceiveParryRebound(-contact.Direction);
                 diagnosticHits++;
                 diagnosticLast = "Compensated parry";
@@ -1486,7 +1529,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         if (contact.Hurtbox == null || contact.Hurtbox.CharacterRoot == null) return;
         Transform target = contact.Hurtbox.CharacterRoot;
         if (!CombatDamageResolver.TryResolveMeleeHit(contact.Hurtbox, transform, contact.Damage,
-            out float applied, out CombatDefenseResult defense, historicalMiss, contact.Point, contact.Incoming))
+            out float applied, out CombatDefenseResult defense, historicalMiss, contact.Point, contact.Incoming, contact.PostureDamage))
         {
             diagnosticRejected++;
             return;
@@ -1504,8 +1547,9 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         {
             CombatHealth victim = target.GetComponent<CombatHealth>();
             if (victim != null) victim.ReceiveImpact(contact.Direction, contact.Strength);
-            if (IsSpawned) ImpactPresentationRpc(contact.Point, contact.Direction, contact.Strength);
-            else PresentImpact(contact.Point, contact.Direction, contact.Strength);
+            float visualStrength = contact.Strength * SwordMultiplier(SwordStat.CameraImpact);
+            if (IsSpawned) ImpactPresentationRpc(contact.Point, contact.Direction, visualStrength);
+            else PresentImpact(contact.Point, contact.Direction, visualStrength);
         }
         diagnosticHits++;
         if (contact.Assisted) diagnosticAssistHits++;
@@ -1795,7 +1839,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
     private struct PendingContact
     {
         public CombatHurtbox Hurtbox;
-        public float Damage, Strength;
+        public float Damage, PostureDamage, Strength;
         public bool Assisted;
         public double Time, Due;
         public Vector3 Point, Direction, Incoming;
@@ -2340,7 +2384,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         }
         if (!IsBusy)
             return;
-        remaining -= Current == Phase.Parry ? Time.unscaledDeltaTime : Time.deltaTime * CombinedImpactRate * (IsStrikePhase ? StrikeRate(PhaseFrame) : 1f);
+        remaining -= Current == Phase.Parry ? Time.unscaledDeltaTime : Time.deltaTime * CombinedImpactRate * PhaseSpeedMultiplier * (IsStrikePhase ? StrikeRate(PhaseFrame) : 1f);
         if (queuedAttack != 0 && TryExecuteQueuedAttack()) return;
         if (remaining > 0f)
             return;
