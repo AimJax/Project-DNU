@@ -55,7 +55,7 @@ Maelvorn Eldravar was once publicly majestic, but has not appeared publicly for 
 
 An ancient supernatural entity capable of making covenants with mortals. Sadistic, mocking, erratic, unpredictable and maniacal; it takes pleasure in the king's terror. Greed is its established association; the broader interpretation of greed as insatiable desire for power, wealth or permanence is a development direction, not a complete cosmological definition.
 
-Its origin, true name, appearance, hierarchy, relation to other demons, angels and spirits, and relationship with Edrath's universal cosmology are unresolved. Do not invent universal Edrath canon to fill these gaps. The demon and underworld rules require reconciliation with the separate Edrath lore project.
+Its approved name is Urzumai; it is an archdemon. See section 18 for its approved character profile, hierarchy and covenant rules. Its origin, exact appearance and relationship with the wider cosmology remain unresolved. Do not invent universal Edrath canon to fill these gaps. The demon and underworld rules require reconciliation with the separate Edrath lore project.
 
 ## 7. Orb
 
@@ -180,7 +180,7 @@ Developing: investigation clues, supernatural rules, orb mechanics and fate, hel
 
 Pending: remaining character names and game title; geographic placement and era; political institutions; detailed magic rules; supporting cast and antagonists; factions and side quests; architecture and cultural design; soundtrack and cinematic production; final quest structure; production scope validation.
 
-Character development: 48/72 core decisions (four central profiles complete); next is the Demon of Greed, followed by the parents. This is a planning metric, not asset or script completion.
+Character development: 60/72 core decisions (five central profiles complete); next are the parents. This is a planning metric, not asset or script completion.
 
 ## 16. Governing theme
 
@@ -236,4 +236,23 @@ Dravkhar, 64 at opening, ascended at 29, reign 35 years; 183 cm, 81 kg in prime,
 - Queen and legitimate sons perish in the brothers' destruction of the ruling establishment; Loraen laughs maniacally. One illegitimate toddler fathered with a maid survives because brothers are unaware of his ancestry. House Eldravar ends as ruling dynasty, not bloodline. Child's future is reserved for another game; no sequel teaser or change to DNU's dining-table ending. Maid's fate and child's name remain open.
 
 ### Remaining decisions
-Demon of Greed: sadistic, talkative, playful, unpredictable, genuinely entertained by mortal suffering; singular embodiment versus specialized demon remains undecided. Parents' profiles pending. Kingdom name/location, exact orb limits and fate, supernatural hierarchy, detailed campaign, dialogue, supporting cast and assets remain open. No new gameplay implementation is claimed. 
+Demon of Greed: core profile completed in section 18; exact visual design and wider cosmology remain open. Parents' profiles pending. Kingdom name/location, exact orb limits and fate, supernatural hierarchy, detailed campaign, dialogue, supporting cast and assets remain open. No new gameplay implementation is claimed. 
+
+## 18. Urzumai — The Demon of Greed
+
+Approved core character profile (31 December 2026). Universal canon reference: [Hell and Demonic Covenants](https://github.com/AimJax/Edrath-Development/blob/main/docs/cosmology/Hell_and_Demonic_Covenants.md).
+
+- Native name Urzumai (Ur-zu-mai), from Hell's independent language, not Edraen. No literal etymology established. Archdemon whose domain is greed, not literal personification.
+- Among Hell's wealthiest major demons, physically weakest among major demons, yet vastly beyond even Vaelthor at his blessed prime. Genuine fear of the Ruler of Hell, the strongest demon ever and still unsurpassed.
+- Souls are Hell's currency, wealth and a basis of social standing. Demon of Slaughter is another major economic competitor through numerous mortal assassin covenants. Broader economy and hierarchy deferred.
+- Specialty: business, negotiation, agreements and pacts. Extremely cunning, manipulative and persuasive; clients agree to exorbitant terms and abysmal interest. Impeccable contractual reliability: always delivers agreed benefits and honours terms. Does not need to breach agreements to profit.
+- Can physically ascend to and interact with the mortal world only when a pact is involved. Without one, no physical intervention. Can communicate as a perceived whisper without actual sound. Rare encounters usually occur through shrines or other unusual circumstances; when he wants contact he can make it happen. Exact nonphysical mechanism and scope of pact-based intervention remain open.
+- Human and demonic manifestations; prefers genuinely terrifying inhuman form. Tall but not gigantic, distinctive recognizable face, imposing charismatic presence. Proposed 240 cm height, horns, golden eyes and black/gold clothing are not approved exact design.
+- Negotiation persona: courteous, articulate, reassuring, sophisticated and excessively corporate. After business concludes he abandons professionalism completely: vulgar, theatrical, obnoxious, talkative, playful, unpredictable, sadistic, maniacal laughter. Enjoys suffering for entertainment. Contractual integrity persists.
+- His covenants with Aldrath and Maelvorn are separate transactions. He secretly watches the brothers' forced revelation of their parents in Hell purely for amusement; no personal vendetta, prophecy or recruitment. Precise mechanism remains open and must respect his manifestation restriction.
+
+### Final outcome — the sole winner
+
+Maelvorn's soul automatically becomes Urzumai's property upon death under the covenant. No physical collection, manifestation or additional ceremony is required. Maelvorn is ageing and nearing the end of his usefulness; the brothers' revenge merely brings the long-awaited final settlement. Urzumai gains the king's soul, retains his accumulated wealth and standing, suffers no loss, and is never defeated. He is the sole winner of DNU's story. The brothers' parents remain condemned. This does not change the final dining-table cinematic or establish the orb's ultimate fate.
+
+Character development checkpoint: 60/72 core decisions (83.3%). Kardaen, Loraen, Vaelthor, Maelvorn and Urzumai core profiles complete; father and mother Kharn pending. This metric does not imply completed visual assets, dialogue or implementation.
