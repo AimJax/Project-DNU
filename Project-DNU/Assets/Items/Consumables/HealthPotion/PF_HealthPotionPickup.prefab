@@ -14,6 +14,7 @@ GameObject:
   - component: {fileID: 4082888011042605973}
   - component: {fileID: 3774371849198939658}
   - component: {fileID: 8885570673998538348}
+  - component: {fileID: 862967995326746451}
   m_Layer: 0
   m_Name: PF_HealthPotionPickup
   m_TagString: Untagged
@@ -127,7 +128,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 3352693502
+  GlobalObjectIdHash: 2716052537
   InScenePlacedSourceGlobalObjectIdHash: 0
   GhostObject: {fileID: 0}
   HasGhost: 0
@@ -137,7 +138,7 @@ MonoBehaviour:
   Ownership: 1
   AlwaysReplicateAsRoot: 0
   SynchronizeTransform: 1
-  m_InScenePlaced: 1
+  m_InScenePlaced: 0
   ActiveSceneSynchronization: 0
   SceneMigrationSynchronization: 0
   SpawnWithObservers: 1
@@ -162,6 +163,20 @@ MonoBehaviour:
   item: {fileID: 11400000, guid: 1604fda8e3cb82b44a98de5dacbe3f29, type: 2}
   quantity: 1
   interactionDistance: 2.5
+--- !u!114 &862967995326746451
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 9215716365620977254}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5bfa1a2396ca15d409ae00f4ee735f5f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PickupStackVisual
+  visualRoot: {fileID: 3258203988925633408}
+  spacing: 0.14
 --- !u!1001 &3138580251749594495
 PrefabInstance:
   m_ObjectHideFlags: 0

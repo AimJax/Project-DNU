@@ -26,10 +26,13 @@ public class PlayerItemDrop : NetworkBehaviour
         health = GetComponent<CombatHealth>();
     }
 
-    public bool RequestDrop(ulong stackID)
+    public bool RequestDrop(
+        ulong stackID,
+        int amount = 1)
     {
         if (!isActiveAndEnabled ||
             stackID == 0 ||
+            amount <= 0 ||
             inventory == null ||
             playerInput == null)
             return false;
@@ -46,7 +49,7 @@ public class PlayerItemDrop : NetworkBehaviour
             return false;
 
         if (slot.item == null ||
-            slot.quantity <= 0 ||
+            slot.quantity < amount ||
             slot.item.worldPrefab == null)
             return false;
 
@@ -55,7 +58,7 @@ public class PlayerItemDrop : NetworkBehaviour
             if (!IsSpawned || !IsOwner)
                 return false;
 
-            RequestDropRpc(stackID);
+            RequestDropRpc(stackID, amount);
 
             return true;
         }
@@ -63,7 +66,7 @@ public class PlayerItemDrop : NetworkBehaviour
         if (IsSpawned)
             return false;
 
-        return ExecuteDrop(stackID);
+        return ExecuteDrop(stackID, amount);
     }
 
     [Rpc(
@@ -72,11 +75,13 @@ public class PlayerItemDrop : NetworkBehaviour
     )]
     private void RequestDropRpc(
         ulong stackID,
+        int amount,
         RpcParams rpcParams = default)
     {
         if (!IsServer ||
             !IsSpawned ||
-            stackID == 0)
+            stackID == 0 ||
+            amount <= 0)
             return;
 
         ulong senderID =
@@ -92,14 +97,17 @@ public class PlayerItemDrop : NetworkBehaviour
             OwnerClientId != senderID)
             return;
 
-        ExecuteDrop(stackID);
+        ExecuteDrop(stackID, amount);
     }
 
-    private bool ExecuteDrop(ulong stackID)
+    private bool ExecuteDrop(
+        ulong stackID,
+        int amount)
     {
         if (!isActiveAndEnabled ||
             inventory == null ||
-            stackID == 0)
+            stackID == 0 ||
+            amount <= 0)
             return false;
 
         if (health != null && health.IsDead)
@@ -119,13 +127,17 @@ public class PlayerItemDrop : NetworkBehaviour
             return false;
         }
 
-        if (!inventory.TryGetStack(stackID, out var slot))
+        // Validate the actual stack on the authority.
+
+        if (!inventory.TryGetStack(
+            stackID,
+            out var slot))
             return false;
 
         ItemData item = slot.item;
 
         if (item == null ||
-            slot.quantity <= 0 ||
+            slot.quantity < amount ||
             item.worldPrefab == null)
             return false;
 
@@ -149,11 +161,7 @@ public class PlayerItemDrop : NetworkBehaviour
             return false;
         }
 
-        // V1 drops exactly one item.
-        // Both peers must have the same prefab configuration.
-
-        if (prefabPickup.item != item ||
-            prefabPickup.quantity != 1)
+        if (prefabPickup.item != item)
         {
             Debug.LogWarning(
                 "[DNU Drop] Pickup item configuration mismatch."
@@ -205,22 +213,35 @@ public class PlayerItemDrop : NetworkBehaviour
             droppedNetwork =
                 dropped.GetComponent<NetworkObject>();
 
-            // Remove exactly one item from the selected stack.
+            NetworkItemPickup droppedPickup =
+                dropped.GetComponent<NetworkItemPickup>();
+
+            // Configure quantity before network spawning.
+
+            if (droppedNetwork == null ||
+                droppedPickup == null ||
+                !droppedPickup.ConfigureQuantity(amount))
+            {
+                dropped.SetActive(false);
+                Destroy(dropped);
+
+                return false;
+            }
+
+            // Remove the requested amount from the stack.
 
             if (!inventory.RemoveItemFromStack(
                 stackID,
                 item,
-                1))
+                amount))
             {
+                dropped.SetActive(false);
                 Destroy(dropped);
 
                 return false;
             }
 
             removed = true;
-
-            // Online: server spawns the item for every client.
-            // Offline: the local pickup already exists.
 
             if (online)
             {
@@ -235,7 +256,7 @@ public class PlayerItemDrop : NetworkBehaviour
             }
 
             Debug.Log(
-                $"[DNU Drop] Dropped 1x {item.itemName}"
+                $"[DNU Drop] Dropped {amount}x {item.itemName}"
             );
 
             return true;
@@ -267,11 +288,12 @@ public class PlayerItemDrop : NetworkBehaviour
                 );
             }
 
-            // Refund only if the failed pickup was removed.
+            // Refund the original amount only after
+            // the failed pickup has been removed.
 
             if (removed && cleanupSucceeded)
             {
-                if (!inventory.AddItem(item, 1))
+                if (!inventory.AddItem(item, amount))
                 {
                     Debug.LogError(
                         "[DNU Drop] Item refund failed."
@@ -308,8 +330,6 @@ public class PlayerItemDrop : NetworkBehaviour
         Vector3 origin =
             transform.position +
             Vector3.up * 0.8f;
-
-        // Reject a drop through solid obstacles.
 
         RaycastHit[] obstacles = Physics.RaycastAll(
             origin,
@@ -371,8 +391,6 @@ public class PlayerItemDrop : NetworkBehaviour
 
         Vector3 candidate =
             ground.point + Vector3.up * 0.025f;
-
-        // Prevent dropping inside another solid object.
 
         if (Physics.CheckSphere(
             candidate + Vector3.up * 0.1f,

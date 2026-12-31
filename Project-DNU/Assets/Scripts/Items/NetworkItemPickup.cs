@@ -1,4 +1,3 @@
-
 using UnityEngine;
 using Unity.Netcode;
 using UnityEngine.InputSystem;
@@ -17,38 +16,63 @@ public class NetworkItemPickup :
     public float interactionDistance = 2.5f;
 
     private bool collected;
+    private bool collecting;
+
+    private NetworkVariable<int> networkQuantity =
+        new NetworkVariable<int>(
+            0,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server
+        );
+
+    public int CurrentQuantity =>
+        IsSpawned
+            ? networkQuantity.Value
+            : quantity;
 
     public Transform InteractionPoint => transform;
 
     private bool Available =>
         isActiveAndEnabled &&
         !collected &&
+        !collecting &&
         item != null &&
-        quantity > 0 &&
+        CurrentQuantity > 0 &&
         (PlayerInteraction.OnlineSession
             ? IsSpawned
             : !IsSpawned);
 
+    public bool ConfigureQuantity(int amount)
+    {
+        if (IsSpawned ||
+            collected ||
+            item == null ||
+            amount <= 0)
+            return false;
+
+        quantity = amount;
+
+        return true;
+    }
+
     public override void OnNetworkSpawn()
     {
         collected = false;
+        collecting = false;
+
+        if (IsServer)
+        {
+            networkQuantity.Value =
+                Mathf.Max(0, quantity);
+        }
     }
 
     public override void OnNetworkDespawn()
     {
         collected = true;
+        collecting = false;
 
-        foreach (Renderer renderer in
-            GetComponentsInChildren<Renderer>(true))
-        {
-            renderer.enabled = false;
-        }
-
-        foreach (Collider collider in
-            GetComponentsInChildren<Collider>(true))
-        {
-            collider.enabled = false;
-        }
+        HidePickup();
     }
 
     public string GetInteractionPrompt()
@@ -56,7 +80,7 @@ public class NetworkItemPickup :
         if (!Available)
             return "";
 
-        return $"Pick Up {item.itemName} x{quantity}";
+        return $"Pick Up {item.itemName} x{CurrentQuantity}";
     }
 
     public bool CanInteract(Transform player)
@@ -91,7 +115,9 @@ public class NetworkItemPickup :
 
     private bool TryCollect(GameObject player)
     {
-        if (collected || player == null)
+        if (collected ||
+            collecting ||
+            player == null)
             return false;
 
         if (IsSpawned && !IsServer)
@@ -113,41 +139,97 @@ public class NetworkItemPickup :
         }
 
         if (PlayerInteraction.OnlineSession &&
-            (!IsSpawned || !IsServer ||
+            (!IsSpawned ||
+             !IsServer ||
              !inventory.IsSpawned))
             return false;
 
-        if (!inventory.AddItem(item, quantity))
+        int remaining = CurrentQuantity;
+
+        if (remaining <= 0)
+            return false;
+
+        collecting = true;
+
+        try
         {
-            Debug.LogWarning(
-                $"[DNU Pickup] Pickup rejected: " +
-                $"{item.itemName} x{quantity}. " +
-                "Check inventory capacity or item configuration.",
-                this
+            // Pick up exactly one item per interaction.
+
+            if (!inventory.AddItem(item, 1))
+            {
+                Debug.LogWarning(
+                    $"[DNU Pickup] Pickup rejected: " +
+                    $"{item.itemName}. Inventory may be full.",
+                    this
+                );
+
+                return false;
+            }
+
+            // Reduce the quantity only after a successful pickup.
+
+            remaining--;
+
+            if (IsSpawned)
+            {
+                networkQuantity.Value = remaining;
+            }
+
+            quantity = remaining;
+
+            Debug.Log(
+                $"[DNU Pickup] Collected 1x {item.itemName}. " +
+                $"Remaining on ground: {remaining}"
             );
 
-            return false;
-        }
+            // Keep the pickup alive while items remain.
 
-        collected = true;
+            if (remaining > 0)
+                return true;
 
-        if (IsSpawned && IsServer)
-        {
-            if (NetworkObject.InScenePlaced == true)
+            // Remove the pickup only when the last item is collected.
+
+            collected = true;
+
+            HidePickup();
+
+            if (IsSpawned && IsServer)
             {
-                NetworkObject.Despawn(false);
+                if (NetworkObject.InScenePlaced == true)
+                {
+                    NetworkObject.Despawn(false);
+                }
+                else
+                {
+                    NetworkObject.Despawn(true);
+                }
             }
             else
             {
-                NetworkObject.Despawn(true);
+                Destroy(gameObject);
             }
+
+            return true;
         }
-        else
+        finally
         {
-            Destroy(gameObject);
+            collecting = false;
+        }
+    }
+
+    private void HidePickup()
+    {
+        foreach (Renderer renderer in
+            GetComponentsInChildren<Renderer>(true))
+        {
+            renderer.enabled = false;
         }
 
-        return true;
+        foreach (Collider collider in
+            GetComponentsInChildren<Collider>(true))
+        {
+            collider.enabled = false;
+        }
     }
 
     [Rpc(
@@ -157,7 +239,10 @@ public class NetworkItemPickup :
     private void PickupRpc(
         RpcParams rpcParams = default)
     {
-        if (!IsServer || !IsSpawned || collected)
+        if (!IsServer ||
+            !IsSpawned ||
+            collected ||
+            collecting)
             return;
 
         ulong clientId =
