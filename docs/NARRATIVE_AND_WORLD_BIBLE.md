@@ -29,7 +29,7 @@ Their bond is unbreakable from childhood through the ending. Their initial pursu
 
 ## 3. Family and ordinary life
 
-Exactly four family members: father, mother and two sons. No additional siblings, spouses or children. Both parents are alive and healthy before the recent catastrophe. The brothers have a genuinely happy, almost heavenly childhood despite modest means. No childhood abuse, curse or formative tragedy. The working-class neighbourhood is a close community and their home is a place of safety and affection.
+Exactly four family members: Garen Kharn (father), Melaen Kharn (mother), Kardaen Kharn and Loraen Kharn (sons). See section 19 for the parents' profiles. No additional siblings, spouses or children. Both parents are alive and healthy before the recent catastrophe. The brothers have a genuinely happy, almost heavenly childhood despite modest means. No childhood abuse, curse or formative tragedy. The working-class neighbourhood is a close community and their home is a place of safety and affection.
 
 Both brothers work as general construction labourers under a government-appointed contractor. Their work is physically demanding, with exhausting shifts, delayed or inadequate wages and overtime. They have no formal combat training at the outset. Their current assignment is a monumental royal construction celebrating the king's reign. The irony is fundamental: they helped build a monument to the man who destroyed their family.
 
@@ -180,7 +180,7 @@ Developing: investigation clues, supernatural rules, orb mechanics and fate, hel
 
 Pending: remaining character names and game title; geographic placement and era; political institutions; detailed magic rules; supporting cast and antagonists; factions and side quests; architecture and cultural design; soundtrack and cinematic production; final quest structure; production scope validation.
 
-Character development: 60/72 core decisions (five central profiles complete); next are the parents. This is a planning metric, not asset or script completion.
+Character development: 72/72 core decisions (all seven central profiles complete); next proposed phase is kingdom worldbuilding. This is a planning metric, not asset or script completion.
 
 ## 16. Governing theme
 
@@ -236,7 +236,7 @@ Dravkhar, 64 at opening, ascended at 29, reign 35 years; 183 cm, 81 kg in prime,
 - Queen and legitimate sons perish in the brothers' destruction of the ruling establishment; Loraen laughs maniacally. One illegitimate toddler fathered with a maid survives because brothers are unaware of his ancestry. House Eldravar ends as ruling dynasty, not bloodline. Child's future is reserved for another game; no sequel teaser or change to DNU's dining-table ending. Maid's fate and child's name remain open.
 
 ### Remaining decisions
-Demon of Greed: core profile completed in section 18; exact visual design and wider cosmology remain open. Parents' profiles pending. Kingdom name/location, exact orb limits and fate, supernatural hierarchy, detailed campaign, dialogue, supporting cast and assets remain open. No new gameplay implementation is claimed. 
+Demon of Greed: core profile completed in section 18; exact visual design and wider cosmology remain open. Parents' core profiles complete in section 19. Kingdom name/location, exact orb limits and fate, supernatural hierarchy, detailed campaign, dialogue, supporting cast and assets remain open. No new gameplay implementation is claimed. 
 
 ## 18. Urzumai — The Demon of Greed
 
@@ -255,4 +255,31 @@ Approved core character profile (31 December 2026). Universal canon reference: [
 
 Maelvorn's soul automatically becomes Urzumai's property upon death under the covenant. No physical collection, manifestation or additional ceremony is required. Maelvorn is ageing and nearing the end of his usefulness; the brothers' revenge merely brings the long-awaited final settlement. Urzumai gains the king's soul, retains his accumulated wealth and standing, suffers no loss, and is never defeated. He is the sole winner of DNU's story. The brothers' parents remain condemned. This does not change the final dining-table cinematic or establish the orb's ultimate fate.
 
-Character development checkpoint: 60/72 core decisions (83.3%). Kardaen, Loraen, Vaelthor, Maelvorn and Urzumai core profiles complete; father and mother Kharn pending. This metric does not imply completed visual assets, dialogue or implementation.
+Historical checkpoint after Urzumai: 60/72 core decisions (83.3%). Superseded by the completed checkpoint in section 19. This metric does not imply completed visual assets, dialogue or implementation.
+
+## 19. The Kharn parents — approved core profiles
+
+### Garen Kharn (Ga-ren)
+- Father, 54 at opening; Dravkhar, 183 cm, 85 kg. Ordinary unblessed human, no secret warrior background or prestigious ancestry.
+- Brown hair greying at temples, hazel eyes, short well-maintained beard, broad shoulders, sturdy working-class build, weathered hands, gentle eyes and prominent smile lines. Resembles both sons, especially Kardaen, with a warmer expression.
+- Experienced carpenter, respected locally for craftsmanship, honesty and willingness to help. Modest income; introduced Kardaen to woodworking.
+- Cheerful, patient, affectionate, hardworking without glorifying hardship. Terrible father jokes, affectionate teasing, practical advice rather than lengthy lectures. Proud of both sons irrespective of achievement. Openly affectionate toward his wife.
+- Enjoys woodworking, fishing with Kardaen, drinking with neighbours and joking with Loraen. Content with modest life; hopes to retire peacefully with Melaen and see his sons establish families. No ambition for wealth, power or recognition.
+- Equally loves both sons. Kardaen shares woodworking, fishing, practical conversations and comfortable silence; Loraen shares affectionate insults and ridiculous jokes, sometimes earning Melaen's playful scolding. Occasionally calls both adult sons his little boys. Kardaen inherits his patience and responsibility; Loraen his humour and sociability.
+- Name approved as a proper name; no literal Edraen etymology established.
+
+### Melaen Kharn
+- Mother, 50 at opening; Dravkhar, 168 cm, 64 kg. Ordinary unblessed human.
+- Light brown hair slightly greying, usually tied back; hazel eyes, healthy natural mature physique, soft facial features, gentle eyes and smile lines. Naturally aged and beautiful, warm rather than fragile. Loraen particularly resembles her face and expressive smile.
+- Seamstress working from home, making and repairing clothes for neighbours and local merchants, contributing modest household income. Excellent cook; meals are cherished childhood memories.
+- Affectionate, energetic, outspoken, mischievous and emotionally perceptive. Caring without overprotectiveness, sharp tongue and excellent humour, playful scolding, notices sons' troubles, feeds visitors. Teases and flirts with Garen. Stubborn, sarcastic and occasionally petty about insignificant domestic disagreements; a distinct personality beyond motherhood.
+- Enjoys gardening, experimenting with recipes, sewing, neighbourhood gossip and dancing with Garen at local festivities. Proud of her marriage and family despite financial struggles. Hopes for comfortable retirement together, sons happily married and grandchildren to spoil. Optimistic that the family's best years lie ahead.
+- Kardaen is gentle and affectionate with her; she recognizes his tendency to silently shoulder responsibilities and encourages him to enjoy his own life. Loraen shares lively sarcasm and playful annoyance, and feels safe being emotionally vulnerable with her. Both adult sons openly hug and show affection to her. Loraen inherits her expressiveness and sharp tongue; Kardaen her attentiveness.
+- Name inspired by MEL (flower) and AEN (eternal), without establishing a literal canonical compound meaning.
+
+### Family and narrative continuity
+Exactly four household members: Garen (54), Melaen (50), Kardaen (26), Loraen (22) at opening. The parents' marriage is genuinely loving and playful. Their ordinary happiness is central to the contrast between opening and ending. Both die in the neighbourhood sacrifice while the sons work overtime. Melaen is preparing their favourite meal; precise staging and dialogue remain to be authored. Both remain condemned in Hell; no rescue or alternate ending. Their occupations and hobbies are narrative traits, not commitments to implement new gameplay systems.
+
+## 20. Character development completion checkpoint
+
+72/72 core character decisions (100%): Kardaen Kharn, Loraen Kharn, Vaelthor Aurevath, Maelvorn Eldravar, Urzumai, Garen Kharn and Melaen Kharn. Narrative foundation remains 17/17 complete. Approximate planning estimates at this checkpoint: supernatural lore 40%, worldbuilding 25%, detailed campaign 20%, side content 0%. These are subjective planning estimates, not measured production completion. Supporting NPCs, exact visual assets, dialogue, animation and gameplay implementation remain separate. Proposed next phase: kingdom identity, geography, capital, political structure, economy, culture and social hierarchy; no new decisions in those areas are approved by this checkpoint.
