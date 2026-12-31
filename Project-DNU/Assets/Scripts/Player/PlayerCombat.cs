@@ -74,7 +74,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
     {
         if (target == null || target == health || target.IsSpawned != IsSpawned) return "invalid target";
         if (!target.IsPostureBroken) return "guard intact";
-        if (!target.ValidVictim) return "unavailable / down";
+        if (!target.ValidVictim) return target.BreakRejection;
         Vector3 delta = target.transform.position - transform.position;
         Vector3 flat = Flat(delta);
         float distance = flat.magnitude;
@@ -156,7 +156,14 @@ public sealed partial class PlayerCombat : NetworkBehaviour
             if (riposteReason.StartsWith("alignment")) alignmentResult = riposteReason;
             return false;
         }
-        if (tap < target.BrokenAt) { riposteReason = "pre-break combo"; return false; }
+        if (tap < target.BrokenAt)
+        {
+            riposteReason = "pre-break combo";
+#if UNITY_EDITOR || DEBUG
+            DevConsole.RecordPhase(this, "Riposte rejected: " + riposteReason);
+#endif
+            return false;
+        }
         riposteReason = "none";
         alignmentResult = "pending";
         // A losing simultaneous request must not fall through to a normal swing.
@@ -254,7 +261,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
     private void PolishPresentation()
     {
         if (animator == null || health == null) return;
-        if (Paired && (PerformingRiposte || IsGuardBrokenPhase) && !health.IsDead)
+        if (Paired && (IsGuardBrokenPhase || (PerformingRiposte && !health.IsDead)))
         {
             wasPaired = true;
             showingBrokenIdle = shownRecovery = false;
@@ -984,7 +991,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         attackOverridesGuard = false;
         CancelTurn();
         if (CombatHealth.IsDeathReaction(reaction)) guardHeld = false;
-        if (CombatHealth.IsGroundReaction(reaction) && health != null) health.CompletePostureBreak();
+        if (CombatHealth.IsGroundReaction(reaction) && health != null) health.CompletePostureBreak("follow-up knockdown");
         SetPhase((Phase)((int)Phase.HitReactionFront + (int)reaction - 1));
     }
 
@@ -994,6 +1001,8 @@ public sealed partial class PlayerCombat : NetworkBehaviour
     {
         if (health != null && health.IsDead)
         {
+            // The fatal hit already applied damage. Keep its queued death until pair release.
+            if (IsGuardBrokenPhase && Paired && health.RiposteVictimActive) return true;
             if (!CombatHealth.IsDeathReaction(CurrentReaction))
                 BeginDamageReaction(CombatHealth.IsDeathReaction(pendingDamageReaction) ? pendingDamageReaction : CombatReaction.DeathFront);
             return true;
@@ -2291,10 +2300,41 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         phaseDuration = remaining;
     }
 
+    // Called on the authority at the threshold, before any subsequent hit can queue a fall.
+    internal void OnPostureThreshold()
+    {
+#if UNITY_EDITOR || DEBUG
+        DevConsole.RecordPhase(this, $"Posture threshold in {Current}, pending={pendingDamageReaction}, protected={ProtectedDefenseAction}");
+#endif
+        if (!CombatHealth.IsDeathReaction(pendingDamageReaction))
+            pendingDamageReaction = CombatReaction.None;
+    }
+
+    internal string GuardRejection => !isActiveAndEnabled ? "inactive defender" :
+        !IsGuardBrokenPhase ? $"break pending ({Current})" :
+        ReactionActive ? $"reaction {CurrentReaction}, pending {pendingDamageReaction}" : null;
+
     private void AdvancePhase()
     {
         bool rebound = blockedPending;
         blockedPending = false;
+        if (health != null && health.IsPostureBroken && !IsGuardBrokenPhase && !ProtectedDefenseAction &&
+            !Paired && !PerformingRiposte && !CombatHealth.IsGroundReaction(CurrentReaction) &&
+            !CombatHealth.IsDeathReaction(CurrentReaction))
+        {
+            // Defer the phase switch until Update so a hit resolver never
+            // clears blade sweep history while it is enumerating the swing.
+            bool inHand = sword != null && handSocket != null ? sword.parent == handSocket : WeaponDrawn;
+            parried = false;
+            pendingParryUntil = 0;
+            bufferedDodge = 0;
+            CancelTurn();
+            SetPhase(inHand ? Phase.GuardBreak : Phase.GuardBreakUnarmed);
+#if UNITY_EDITOR || DEBUG
+            DevConsole.RecordPhase(this, $"Entered {Current}, {remaining:F2}s, eligible={health.ValidVictim}, pending={pendingDamageReaction}");
+#endif
+            return;
+        }
         if (AdvanceDamageReaction()) { parried = false; return; }
         if (PerformingRiposte) { AdvanceRiposte(); return; }
         if (parried)
@@ -2305,17 +2345,6 @@ public sealed partial class PlayerCombat : NetworkBehaviour
                 SetPhase(Phase.ParriedRecoil);
                 return;
             }
-        }
-        if (health != null && health.IsPostureBroken && !IsGuardBrokenPhase && !ProtectedDefenseAction)
-        {
-            // Defer the phase switch until Update so a hit resolver never
-            // clears blade sweep history while it is enumerating the swing.
-            bool inHand = sword != null && handSocket != null ? sword.parent == handSocket : WeaponDrawn;
-            pendingParryUntil = 0;
-            bufferedDodge = 0;
-            CancelTurn();
-            SetPhase(inHand ? Phase.GuardBreak : Phase.GuardBreakUnarmed);
-            return;
         }
         if (rebound && IsStrikePhase)
         {
@@ -2335,7 +2364,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
             if (remaining <= 0f)
             {
                 bool armed = Current == Phase.GuardBreak;
-                if (health != null) health.CompletePostureBreak();
+                if (health != null) health.CompletePostureBreak("window expired");
                 SetPhase(armed ? (guardHeld ? Phase.BlockEnter : Phase.Ready) : Phase.Stowed);
             }
             return;
@@ -2626,8 +2655,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
                 FadeHandling(0f, 0.001f);
                 animator.SetLayerWeight(handlingLayer, 0f);
             }
-            int breakState = Animator.StringToHash(Current == Phase.GuardBreak ?
-                "Base Layer.GuardBreak" : "Base Layer.HeavyStagger");
+            int breakState = Animator.StringToHash("Base Layer.GuardBreak");
             if (animator.HasState(0, breakState))
                 animator.CrossFadeInFixedTime(breakState, 0.10f, 0, 0f);
             else Debug.LogError("[Combat] Missing posture break Animator state.", this);

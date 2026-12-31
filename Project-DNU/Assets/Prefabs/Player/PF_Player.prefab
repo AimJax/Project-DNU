@@ -532,7 +532,7 @@ MonoBehaviour:
   postureRecoveryPerSecond: 18
   postureRecoveryDelay: 1.5
   postureVulnerabilityMultiplier: 1.25
-  dummyBreakSeconds: 1.0333333
+  postureBreakSeconds: 3
   trainingRegenerationPerSecond: 5
 --- !u!114 &6145298734109256671
 MonoBehaviour:

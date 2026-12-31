@@ -110,9 +110,8 @@ public sealed partial class CombatHealth : NetworkBehaviour
         bool fromBack = local.z < 0f;
         CombatReaction reaction;
         if (IsDead) reaction = fromBack ? CombatReaction.DeathFront : CombatReaction.DeathBack;
-        else if ((wasBroken && !blocked) || (baseDamage >= 40f && IsPostureBroken))
-            // A heavy that breaks posture causes an immediate fall. Any clean
-            // follow-up hit during an existing break also causes a fall.
+        else if (wasBroken && !blocked)
+            // Only a clean follow-up or completed riposte can consume a break.
             reaction = fromBack ? CombatReaction.KnockdownFront : CombatReaction.KnockdownBack;
         else if (blocked) return;
         else if (IsPostureBroken) return; // The guard-break animation has priority.
@@ -131,7 +130,7 @@ public sealed partial class CombatHealth : NetworkBehaviour
             else if (!IsGroundReaction(DummyReaction) &&
                 (IsGroundReaction(reaction) || (ImpactClock >= dummyReactionResistUntil && DummyReaction == CombatReaction.None)))
             {
-                if (IsGroundReaction(reaction)) CompletePostureBreak();
+                if (IsGroundReaction(reaction)) CompletePostureBreak("follow-up knockdown");
                 SetDummyReaction(reaction);
             }
         }
@@ -156,7 +155,7 @@ public sealed partial class CombatHealth : NetworkBehaviour
             return;
         }
         // Death is authoritative at contact. Start its visual timer on release.
-        if (fatalDummyRiposte && InPair) return;
+        if (fatalRiposte && InPair) return;
         dummyReactionRemaining -= Time.deltaTime * ReceivedImpactRate;
         if (IsDeathReaction(reaction))
         {
@@ -226,6 +225,7 @@ public sealed partial class CombatHealth : NetworkBehaviour
         if (!CanModifyHealth() || IsDead || IsPostureBroken) return;
         SetPosturePressure(MaxPosture);
         consumedBreak = false;
+        if (impactCombat != null) impactCombat.OnPostureThreshold();
         SetPostureBroken(true);
 #if UNITY_EDITOR || DEBUG
         DevConsole.Record("Combat",name + " posture broken");
@@ -234,9 +234,14 @@ public sealed partial class CombatHealth : NetworkBehaviour
         dummyBreakRemaining = BreakDuration;
     }
 
-    public void CompletePostureBreak()
+    public void CompletePostureBreak() => CompletePostureBreak("reset");
+
+    internal void CompletePostureBreak(string reason)
     {
         if (!CanModifyHealth() || !IsPostureBroken) return;
+#if UNITY_EDITOR || DEBUG
+        DevConsole.Record("Combat", $"{name} break ended: {reason}, {BreakTimeLeft:F2}s left");
+#endif
         ResetPosture();
         postureRecoveryAt = ImpactClock + postureRecoveryDelay;
     }
@@ -259,7 +264,7 @@ public sealed partial class CombatHealth : NetworkBehaviour
             if (impactCombat == null && !InPair)
             {
                 dummyBreakRemaining -= Time.deltaTime * ReceivedImpactRate;
-                if (dummyBreakRemaining <= 0f) CompletePostureBreak();
+                if (dummyBreakRemaining <= 0f) CompletePostureBreak("window expired");
             }
             return;
         }
@@ -277,9 +282,9 @@ public sealed partial class CombatHealth : NetworkBehaviour
     private double shownClock = -1;
     private CombatHealth claimant;
     private bool consumedBreak;
-    // Only a fatal impact from this pair may outlive the dummy's posture break.
-    private bool fatalDummyRiposte;
-    internal bool RiposteVictimActive => IsPostureBroken || (fatalDummyRiposte && IsDead);
+    // Only a fatal impact from this pair may outlive the victim's posture break.
+    private bool fatalRiposte;
+    internal bool RiposteVictimActive => IsPostureBroken || (fatalRiposte && IsDead);
     internal float BreakTimeLeft => impactCombat != null ? impactCombat.GuardTimeLeft : dummyBreakRemaining;
     internal bool InPair => PairStart >= 0;
     private double PairStart => IsSpawned ? pairClock.Value : localClock;
@@ -297,6 +302,10 @@ public sealed partial class CombatHealth : NetworkBehaviour
             return Contact + Mathf.Min(active, Hold) + Mathf.Max(0f, active - Hold) * PairSpeed;
         }
     }
+    internal string BreakRejection => !isActiveAndEnabled ? "inactive target" :
+        IsDead ? "dead" : consumedBreak ? "break consumed" :
+        !impactAnimator || !impactAnimator.HasState(0, VictimState) ? "missing victim state" :
+        impactCombat ? impactCombat.GuardRejection : $"dummy reaction {DummyReaction}";
     internal bool ValidVictim => isActiveAndEnabled && !IsDead && IsPostureBroken &&
         !consumedBreak && impactAnimator != null && impactAnimator.HasState(0, VictimState) &&
         (impactCombat != null ? impactCombat.CanReceiveRiposte : DummyReaction == CombatReaction.None);
@@ -337,7 +346,7 @@ public sealed partial class CombatHealth : NetworkBehaviour
         if (!TryApplyDamage(damage)) return false;
         if (IsDead)
         {
-            fatalDummyRiposte = trainingDummy && ClaimedBy(actor);
+            fatalRiposte = ClaimedBy(actor);
             RegisterDamageReaction(actor.transform, damage, true, false);
         }
         return true;
@@ -357,10 +366,10 @@ public sealed partial class CombatHealth : NetworkBehaviour
         if (!InPair || !CanModifyHealth()) return;
         var other = claimant;
         claimant = null;
-        fatalDummyRiposte = false;
+        fatalRiposte = false;
         SetPair(-1, Vector3.zero, 1);
         if (other != null && other.InPair) other.SetPair(-1, Vector3.zero, 1);
-        if (consumedBreak && IsPostureBroken) CompletePostureBreak();
+        if (consumedBreak && IsPostureBroken) CompletePostureBreak("riposte released");
     }
 
     private static readonly int VictimState = Animator.StringToHash("Base Layer.RiposteVictim");
@@ -391,10 +400,10 @@ public sealed partial class CombatHealth : NetworkBehaviour
     private bool dummyPaired;
     private void UpdateVictim()
     {
-        if (InPair && CanModifyHealth() && ((IsDead && !fatalDummyRiposte) || !isActiveAndEnabled || PairTime > Length + .2f ||
+        if (InPair && CanModifyHealth() && ((IsDead && !fatalRiposte) || !isActiveAndEnabled || PairTime > Length + .2f ||
             (impactCombat == null || !impactCombat.PerformingRiposte) &&
             (claimant == null || !claimant.InPair || claimant.IsDead || !claimant.isActiveAndEnabled ||
-             !RiposteVictimActive || (DummyReaction != CombatReaction.None && !fatalDummyRiposte))))
+             !RiposteVictimActive || (DummyReaction != CombatReaction.None && !fatalRiposte))))
             ReleasePair();
         if (impactCombat != null) return;
         if (InPair && (!IsDead || trainingDummy))
@@ -666,7 +675,13 @@ public sealed partial class CombatHealth : NetworkBehaviour
     {
         float clampedHealth =
             Mathf.Clamp(value, 0f, MaxHealth);
-        if (clampedHealth <= 0f) ResetPosture();
+        if (clampedHealth <= 0f)
+        {
+#if UNITY_EDITOR || DEBUG
+            if (IsPostureBroken) DevConsole.Record("Combat", name + " break ended: death");
+#endif
+            ResetPosture();
+        }
 
         if (IsSpawned)
         {
