@@ -6,11 +6,11 @@
 **Status:** Hasil diskusi konsep awal; detail dapat berubah. Bukan spesifikasi implementasi final.
 
 ## Ringkasan visi
-RPG open-world grounded fantasy bertema isekai dengan estetika PSX/PS1, pertarungan realistis dan mematikan tetapi menyenangkan, cerita linear yang kuat, serta kemungkinan single-player dan co-op berbasis dua protagonis laki-laki. Latar dunia medieval memiliki manusia, elf, dwarf, kerajaan dan bangsawan. Tokoh utama melawan sumber korupsi dalam hierarki pemerintahan setelah menjadi korbannya. Dunia terbuka untuk eksplorasi dan aktivitas RPG, tetapi cerita utama telah ditentukan.
+RPG open-world grounded fantasy berlatar dunia Edrath dengan estetika PSX/PS1, pertarungan realistis dan mematikan tetapi menyenangkan, cerita linear yang kuat, serta kemungkinan single-player dan co-op berbasis dua protagonis laki-laki. Latar dunia medieval memiliki manusia, elf, dwarf, kerajaan dan bangsawan. Tokoh utama melawan sumber korupsi dalam hierarki pemerintahan setelah menjadi korbannya. Dunia terbuka untuk eksplorasi dan aktivitas RPG, tetapi cerita utama telah ditentukan.
 
 ## 01 — Genre dan struktur dunia
 - Open-world RPG dengan elemen fantasi yang mengikuti aturan internal yang logis.
-- Inspirasi isekai; **belum diputuskan** apakah protagonis berasal dari dunia lain.
+- Kedua protagonis adalah saudara laki-laki asli Edrath.
 - Tidak menjadikan mekanisme animal-taming atau spawning sebagai identitas game.
 - Setting medieval dengan raja, bangsawan, kota, ras, dan berbagai lokasi.
 
@@ -68,7 +68,7 @@ RPG open-world grounded fantasy bertema isekai dengan estetika PSX/PS1, pertarun
 - Angka damage, kemampuan, dan sistem luka belum ditetapkan.
 
 ## 10 — Identitas dunia dan ras
-- Grounded fantasy dengan nuansa isekai.
+- Grounded fantasy berlatar dunia Edrath.
 - Masyarakat medieval dengan monarki dan hierarki bangsawan.
 - Ras utama: human, elf, dwarf.
 - Tokoh utama tetap human.
