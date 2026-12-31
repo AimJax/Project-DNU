@@ -1,3 +1,4 @@
+
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -15,23 +16,15 @@ public class InventoryUI : MonoBehaviour
         public ItemData item;
         public int amount = 1;
         public int maximum = 1;
-
         public int repeatDirection;
         public float nextRepeatTime;
         public bool dragging;
     }
 
-    private readonly Dictionary<PlayerInput, int>
-        opened = new();
-
-    private readonly Dictionary<PlayerInput, QuantitySelection>
-        quantities = new();
-
-    private readonly List<PlayerInput>
-        closeQueue = new();
-
-    private readonly List<(PlayerInput player, int index)>
-        selectionQueue = new();
+    private readonly Dictionary<PlayerInput, int> opened = new();
+    private readonly Dictionary<PlayerInput, QuantitySelection> quantities = new();
+    private readonly List<PlayerInput> closeQueue = new();
+    private readonly List<(PlayerInput player, int index)> selectionQueue = new();
 
     private readonly Color panelColor =
         new Color(0.065f, 0.075f, 0.085f, 0.98f);
@@ -261,8 +254,51 @@ public class InventoryUI : MonoBehaviour
 
         int maxSlots = Mathf.Max(1, inventory.maxSlots);
 
+        bool hasEquipment =
+            player.GetComponent<PlayerEquipment>() != null;
+
         selected = Mathf.Clamp(
-            selected, 0, maxSlots - 1);
+            selected,
+            0,
+            maxSlots + (hasEquipment ? 1 : -1));
+
+        int rows =
+            Mathf.CeilToInt(maxSlots / (float)Columns);
+
+        if (hasEquipment && selected >= maxSlots)
+        {
+            if (vertical != 0)
+            {
+                opened[player] = maxSlots +
+                    Mathf.Clamp(
+                        selected - maxSlots + vertical,
+                        0,
+                        1);
+            }
+            else if (horizontal < 0)
+            {
+                int target =
+                    selected == maxSlots ? 0 : rows - 1;
+
+                opened[player] = Mathf.Min(
+                    maxSlots - 1,
+                    target * Columns + Columns - 1);
+            }
+
+            return;
+        }
+
+        if (hasEquipment &&
+            horizontal > 0 &&
+            (selected % Columns == Columns - 1 ||
+             selected == maxSlots - 1))
+        {
+            opened[player] = maxSlots +
+                (selected / Columns < (rows + 1) / 2
+                    ? 0 : 1);
+
+            return;
+        }
 
         int row = selected / Columns;
         int column = selected % Columns;
@@ -318,8 +354,29 @@ public class InventoryUI : MonoBehaviour
         PlayerItemUse itemUse =
             player.GetComponent<PlayerItemUse>();
 
-        if (inventory == null || itemUse == null)
+        if (inventory == null)
             return;
+
+        PlayerEquipment equipment =
+            player.GetComponent<PlayerEquipment>();
+
+        int maxSlots =
+            Mathf.Max(1, inventory.maxSlots);
+
+        if (equipment != null && index >= maxSlots)
+        {
+            int slotIndex = index - maxSlots;
+
+            if (slotIndex == 0 || slotIndex == 1)
+            {
+                equipment.RequestUnequip(
+                    slotIndex == 0
+                        ? EquipmentSlot.MainHand
+                        : EquipmentSlot.OffHand);
+            }
+
+            return;
+        }
 
         if (index < 0 || index >= inventory.Items.Count)
             return;
@@ -329,11 +386,22 @@ public class InventoryUI : MonoBehaviour
         if (entry == null ||
             entry.item == null ||
             entry.stackID == 0 ||
-            entry.quantity <= 0 ||
-            entry.item.useEffect == ItemUseEffect.None)
+            entry.quantity <= 0)
             return;
 
-        itemUse.RequestUse(entry.stackID);
+        if (entry.item.category == ItemCategory.Equipment)
+        {
+            if (equipment != null)
+                equipment.RequestEquip(entry.stackID);
+
+            return;
+        }
+
+        if (itemUse != null &&
+            entry.item.useEffect != ItemUseEffect.None)
+        {
+            itemUse.RequestUse(entry.stackID);
+        }
     }
 
     private void DropSlot(PlayerInput player, int index)
@@ -493,11 +561,9 @@ public class InventoryUI : MonoBehaviour
 
         foreach (InputDevice device in player.devices)
         {
-            if (!gamepadMode &&
-                device is Mouse mouse)
+            if (!gamepadMode && device is Mouse mouse)
             {
-                float scroll =
-                    mouse.scroll.ReadValue().y;
+                float scroll = mouse.scroll.ReadValue().y;
 
                 if (scroll > 0f)
                     ChangeQuantity(selection, 1);
@@ -509,8 +575,7 @@ public class InventoryUI : MonoBehaviour
                     selection.dragging = false;
             }
 
-            if (!gamepadMode &&
-                device is Keyboard keyboard)
+            if (!gamepadMode && device is Keyboard keyboard)
             {
                 if (keyboard.escapeKey.wasPressedThisFrame ||
                     keyboard.iKey.wasPressedThisFrame)
@@ -539,8 +604,7 @@ public class InventoryUI : MonoBehaviour
                 }
             }
 
-            if (gamepadMode &&
-                device is Gamepad gamepad)
+            if (gamepadMode && device is Gamepad gamepad)
             {
                 if (gamepad.buttonEast.wasPressedThisFrame ||
                     gamepad.selectButton.wasPressedThisFrame)
@@ -549,11 +613,8 @@ public class InventoryUI : MonoBehaviour
                     return;
                 }
 
-                bool decrease =
-                    gamepad.dpad.left.isPressed;
-
-                bool increase =
-                    gamepad.dpad.right.isPressed;
+                bool decrease = gamepad.dpad.left.isPressed;
+                bool increase = gamepad.dpad.right.isPressed;
 
                 direction =
                     (increase ? 1 : 0) -
@@ -678,8 +739,8 @@ public class InventoryUI : MonoBehaviour
                 InventoryMenuFocus.Menu.Inventory))
                 continue;
 
-            int selected = DrawInventory(
-                player, entry.Value);
+            int selected =
+                DrawInventory(player, entry.Value);
 
             if (selected != entry.Value)
                 selectionQueue.Add((player, selected));
@@ -719,16 +780,21 @@ public class InventoryUI : MonoBehaviour
         int maxSlots = Mathf.Max(1, inventory.maxSlots);
         int usedSlots = inventory.Items.Count;
 
+        PlayerEquipment equipment =
+            player.GetComponent<PlayerEquipment>();
+
         selected = Mathf.Clamp(
-            selected, 0, maxSlots - 1);
+            selected,
+            0,
+            maxSlots + (equipment != null ? 1 : -1));
 
         Rect viewport = cam.pixelRect;
 
-        float width = Mathf.Min(
-            700f, viewport.width * 0.92f);
+        float width =
+            Mathf.Min(700f, viewport.width * 0.92f);
 
-        float height = Mathf.Min(
-            560f, viewport.height * 0.92f);
+        float height =
+            Mathf.Min(560f, viewport.height * 0.92f);
 
         if (width < 180f || height < 180f)
             return selected;
@@ -753,8 +819,7 @@ public class InventoryUI : MonoBehaviour
             CanUseMouse(player) &&
             !quantities.ContainsKey(player);
 
-        GUI.BeginGroup(
-            new Rect(x, y, width, height));
+        GUI.BeginGroup(new Rect(x, y, width, height));
 
         DrawRectangle(
             new Rect(0, 0, width, height),
@@ -801,12 +866,22 @@ public class InventoryUI : MonoBehaviour
             height - header - footer -
             detailHeight - gap * 2f;
 
-        float slotWidth = Mathf.Min(
-            (width - padding * 2 -
-                gap * (Columns - 1)) / Columns,
+        float equipmentWidth = equipment != null
+            ? Mathf.Min(
+                compact ? 100f : 150f,
+                (width - padding * 2f) * 0.30f)
+            : 0f;
 
-            ((gridHeight - gap * (rows - 1))
-                / rows) * 1.25f);
+        float equipmentGap =
+            equipment != null ? gap * 2f : 0f;
+
+        float bagAreaWidth =
+            width - padding * 2f -
+            equipmentWidth - equipmentGap;
+
+        float slotWidth = Mathf.Min(
+            (bagAreaWidth - gap * (Columns - 1)) / Columns,
+            ((gridHeight - gap * (rows - 1)) / rows) * 1.25f);
 
         float slotHeight = slotWidth / 1.25f;
 
@@ -817,7 +892,7 @@ public class InventoryUI : MonoBehaviour
                 gap * (Columns - 1);
 
             float startX =
-                (width - gridWidth) / 2f;
+                padding + (bagAreaWidth - gridWidth) / 2f;
 
             float actualGridHeight =
                 rows * slotHeight +
@@ -857,29 +932,105 @@ public class InventoryUI : MonoBehaviour
             }
         }
 
-        DrawItemDetails(
-            new Rect(
-                padding,
-                height - footer - detailHeight,
-                width - padding * 2,
-                detailHeight),
-            player,
-            inventory,
-            selected,
-            compact);
+        if (equipment != null)
+        {
+            float labelHeight = compact ? 13f : 18f;
+
+            float cardHeight =
+                (gridHeight - labelHeight - gap * 2f) / 2f;
+
+            float panelX =
+                width - padding - equipmentWidth;
+
+            GUI.Label(
+                new Rect(
+                    panelX,
+                    header,
+                    equipmentWidth,
+                    labelHeight),
+                "EQUIPMENT",
+                textStyle);
+
+            for (int i = 0; i < 2; i++)
+            {
+                EquipmentSlot equipSlot =
+                    i == 0
+                        ? EquipmentSlot.MainHand
+                        : EquipmentSlot.OffHand;
+
+                Rect card = new Rect(
+                    panelX,
+                    header + labelHeight + gap +
+                        i * (cardHeight + gap),
+                    equipmentWidth,
+                    cardHeight);
+
+                if (cardHeight > 4f)
+                {
+                    Event currentEvent = Event.current;
+
+                    if (mouseAllowed &&
+                        currentEvent.type == EventType.MouseDown &&
+                        currentEvent.button == 0 &&
+                        card.Contains(currentEvent.mousePosition))
+                    {
+                        selected = maxSlots + i;
+                        currentEvent.Use();
+                    }
+
+                    DrawEquipmentSlot(
+                        card,
+                        equipSlot,
+                        equipment.GetEquippedItem(equipSlot),
+                        selected == maxSlots + i,
+                        compact);
+                }
+            }
+        }
+
+        Rect details = new Rect(
+            padding,
+            height - footer - detailHeight,
+            width - padding * 2,
+            detailHeight);
+
+        if (equipment != null && selected >= maxSlots)
+        {
+            EquipmentSlot equipSlot =
+                selected == maxSlots
+                    ? EquipmentSlot.MainHand
+                    : EquipmentSlot.OffHand;
+
+            DrawEquipmentDetails(
+                details,
+                player,
+                equipment,
+                equipSlot,
+                selected,
+                compact);
+        }
+        else
+        {
+            DrawItemDetails(
+                details,
+                player,
+                inventory,
+                selected,
+                compact);
+        }
 
         bool gamepadMode =
             player.currentControlScheme == "Gamepad";
 
         string controls = gamepadMode
-            ? "[D-pad] Navigate  [A] Use  [X] Drop  [B / View] Close"
-            : "[Left Click] Select  [E] Use  [Q] Drop  [I / Esc] Close";
+            ? "[D-pad] Navigate  [A] Use/Equip  [X] Drop  [B / View] Close"
+            : "[Left Click] Select  [E] Use/Equip  [Q] Drop  [I / Esc] Close";
 
         if (compact)
         {
             controls = gamepadMode
-                ? "D-pad: Select | A: Use | X: Drop | B: Close"
-                : "Click: Select | E: Use | Q: Drop | I: Close";
+                ? "D-pad: Select | A: Action | X: Drop | B: Close"
+                : "Click: Select | E: Action | Q: Drop | I: Close";
         }
 
         GUI.Label(
@@ -891,7 +1042,10 @@ public class InventoryUI : MonoBehaviour
             player, out QuantitySelection selection))
         {
             DrawQuantityPopup(
-                player, selection, width, height);
+                player,
+                selection,
+                width,
+                height);
         }
 
         GUI.EndGroup();
@@ -909,11 +1063,11 @@ public class InventoryUI : MonoBehaviour
             new Rect(0, 0, parentWidth, parentHeight),
             new Color(0f, 0f, 0f, 0.72f));
 
-        float width = Mathf.Min(
-            360f, parentWidth - 12f);
+        float width =
+            Mathf.Min(360f, parentWidth - 12f);
 
-        float height = Mathf.Min(
-            230f, parentHeight - 12f);
+        float height =
+            Mathf.Min(230f, parentHeight - 12f);
 
         bool compact =
             height < 215f || width < 280f;
@@ -1055,8 +1209,7 @@ public class InventoryUI : MonoBehaviour
         }
 
         GUI.Label(
-            new Rect(
-                0, 205 * scale, width, 20 * scale),
+            new Rect(0, 205 * scale, width, 20 * scale),
             controls,
             textStyle);
 
@@ -1100,10 +1253,9 @@ public class InventoryUI : MonoBehaviour
 
                 current.Use();
             }
-
             else if (current.type == EventType.MouseDrag &&
-                current.button == 0 &&
-                selection.dragging)
+                     current.button == 0 &&
+                     selection.dragging)
             {
                 SetSliderQuantity(
                     slider,
@@ -1112,10 +1264,9 @@ public class InventoryUI : MonoBehaviour
 
                 current.Use();
             }
-
             else if (current.type == EventType.MouseUp &&
-                current.button == 0 &&
-                selection.dragging)
+                     current.button == 0 &&
+                     selection.dragging)
             {
                 selection.dragging = false;
                 current.Use();
@@ -1199,9 +1350,7 @@ public class InventoryUI : MonoBehaviour
 
         Color background = selected
             ? selectedColor
-            : occupied
-                ? filledSlotColor
-                : emptySlotColor;
+            : occupied ? filledSlotColor : emptySlotColor;
 
         DrawRectangle(inner, background);
 
@@ -1210,12 +1359,13 @@ public class InventoryUI : MonoBehaviour
 
         var entry = inventory.Items[index];
 
-        float quantityHeight = Mathf.Min(
-            19f, slot.height * 0.28f);
+        float quantityHeight =
+            Mathf.Min(19f, slot.height * 0.28f);
 
         itemStyle.fontSize = Mathf.Clamp(
             Mathf.RoundToInt(slot.width * 0.14f),
-            8, 13);
+            8,
+            13);
 
         quantityStyle.fontSize = itemStyle.fontSize;
 
@@ -1231,8 +1381,7 @@ public class InventoryUI : MonoBehaviour
             content.width,
             content.height);
 
-        if (content.width > 0 &&
-            content.height > 0)
+        if (content.width > 0 && content.height > 0)
         {
             if (!DrawIcon(iconArea, entry.item.icon))
             {
@@ -1270,14 +1419,9 @@ public class InventoryUI : MonoBehaviour
                 area.height - 2),
             emptySlotColor);
 
-        detailTitleStyle.fontSize =
-            compact ? 12 : 17;
-
-        detailTextStyle.fontSize =
-            compact ? 9 : 13;
-
-        useButtonStyle.fontSize =
-            compact ? 9 : 12;
+        detailTitleStyle.fontSize = compact ? 12 : 17;
+        detailTextStyle.fontSize = compact ? 9 : 13;
+        useButtonStyle.fontSize = compact ? 9 : 12;
 
         float top = compact ? 18f : 25f;
         float infoHeight = compact ? 16f : 22f;
@@ -1305,7 +1449,12 @@ public class InventoryUI : MonoBehaviour
 
         var entry = inventory.Items[index];
 
+        bool equippable =
+            entry.item.category == ItemCategory.Equipment &&
+            player.GetComponent<PlayerEquipment>() != null;
+
         bool usable =
+            equippable ||
             entry.item.useEffect != ItemUseEffect.None;
 
         bool droppable =
@@ -1398,8 +1547,9 @@ public class InventoryUI : MonoBehaviour
                 buttonWidth,
                 top - 2f);
 
-            string useLabel =
-                gamepadMode ? "[A] USE" : "USE";
+            string useLabel = equippable
+                ? (gamepadMode ? "[A] EQUIP" : "EQUIP")
+                : (gamepadMode ? "[A] USE" : "USE");
 
             if (DrawButton(
                 useButton,
@@ -1408,6 +1558,173 @@ public class InventoryUI : MonoBehaviour
             {
                 UseSlot(player, index);
             }
+        }
+    }
+
+    private void DrawEquipmentSlot(
+        Rect area,
+        EquipmentSlot slot,
+        ItemData item,
+        bool selected,
+        bool compact)
+    {
+        float border = selected ? 2f : 1f;
+
+        DrawRectangle(
+            area,
+            selected ? accentColor : borderColor);
+
+        DrawRectangle(
+            new Rect(
+                area.x + border,
+                area.y + border,
+                Mathf.Max(1f, area.width - 2f * border),
+                Mathf.Max(1f, area.height - 2f * border)),
+            selected
+                ? selectedColor
+                : item != null
+                    ? filledSlotColor
+                    : emptySlotColor);
+
+        float labelHeight =
+            Mathf.Min(compact ? 14f : 21f, area.height);
+
+        GUI.Label(
+            new Rect(
+                area.x + 2f,
+                area.y,
+                area.width - 4f,
+                labelHeight),
+            slot == EquipmentSlot.MainHand
+                ? "Main Hand"
+                : "Off Hand",
+            textStyle);
+
+        Rect iconArea = new Rect(
+            area.x + 5f,
+            area.y + labelHeight,
+            area.width - 10f,
+            area.height - labelHeight - 4f);
+
+        if (iconArea.width <= 0 ||
+            iconArea.height <= 0)
+            return;
+
+        if (item == null)
+        {
+            GUI.Label(iconArea, "Empty", textStyle);
+        }
+        else if (!DrawIcon(iconArea, item.icon))
+        {
+            itemStyle.fontSize = compact ? 9 : 13;
+
+            GUI.Label(
+                iconArea,
+                item.itemName,
+                itemStyle);
+        }
+    }
+
+    private void DrawEquipmentDetails(
+        Rect area,
+        PlayerInput player,
+        PlayerEquipment equipment,
+        EquipmentSlot slot,
+        int selected,
+        bool compact)
+    {
+        DrawRectangle(area, borderColor);
+
+        DrawRectangle(
+            new Rect(
+                area.x + 1,
+                area.y + 1,
+                area.width - 2,
+                area.height - 2),
+            emptySlotColor);
+
+        detailTitleStyle.fontSize = compact ? 12 : 17;
+        detailTextStyle.fontSize = compact ? 9 : 13;
+        useButtonStyle.fontSize = compact ? 9 : 12;
+
+        float pad = compact ? 5f : 10f;
+        float top = compact ? 18f : 25f;
+
+        ItemData item =
+            equipment.GetEquippedItem(slot);
+
+        string slotName =
+            slot == EquipmentSlot.MainHand
+                ? "Main Hand"
+                : "Off Hand";
+
+        if (item == null)
+        {
+            GUI.Label(
+                new Rect(
+                    area.x + pad,
+                    area.y + 3,
+                    area.width - pad * 2,
+                    top),
+                slotName + " — Empty",
+                detailTitleStyle);
+
+            return;
+        }
+
+        float buttonWidth = Mathf.Min(
+            compact ? 95f : 120f,
+            area.width * 0.42f);
+
+        Rect button = new Rect(
+            area.xMax - pad - buttonWidth,
+            area.y + 3,
+            buttonWidth,
+            top - 2f);
+
+        GUI.Label(
+            new Rect(
+                area.x + pad,
+                area.y + 3,
+                Mathf.Max(
+                    1f,
+                    button.x - area.x - pad - 5f),
+                top),
+            item.itemName,
+            detailTitleStyle);
+
+        GUI.Label(
+            new Rect(
+                area.x + pad,
+                area.y + top,
+                area.width - pad * 2,
+                top),
+            slotName + " | Equipped",
+            detailTextStyle);
+
+        GUI.Label(
+            new Rect(
+                area.x + pad,
+                area.y + top * 2,
+                area.width - pad * 2,
+                Mathf.Max(
+                    1f,
+                    area.height - top * 2 - 4)),
+            item.description,
+            detailTextStyle);
+
+        bool mouseAllowed =
+            CanUseMouse(player) &&
+            !quantities.ContainsKey(player);
+
+        if (DrawButton(
+            button,
+            player.currentControlScheme == "Gamepad"
+                ? "[A] UNEQUIP"
+                : "UNEQUIP",
+            mouseAllowed))
+        {
+            UseSlot(player, selected);
         }
     }
 
