@@ -20,6 +20,9 @@ public sealed class SwordDefinition : ScriptableObject
     [Range(0.5f, 2f)] public float heavyHitstopMultiplier = 1f;
     [Range(0.5f, 2f)] public float cameraImpactMultiplier = 1f;
     [Range(0.5f, 2f)] public float riposteDamageMultiplier = 1f;
+    [Header("Paired presentation (base layer)")]
+    public string riposteAttacker = "Riposte", riposteVictim = "RiposteVictim";
+    [Min(.1f)] public float pairDistance = 1.24f;
     public string Classification => "One-handed sword";
     public string Profile => "Shortsword";
 }

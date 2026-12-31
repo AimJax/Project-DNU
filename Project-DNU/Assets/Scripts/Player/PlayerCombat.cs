@@ -33,7 +33,12 @@ public sealed partial class PlayerCombat : NetworkBehaviour
     [SerializeField, Min(1.75f)] private float riposteRange = 2.4f;
     [SerializeField, Range(0.85f, 1.2f)] private float ripostePlayback = 1;
     [SerializeField, Range(5, 75)] private float riposteHalfAngle = 60;
-    private const float PairDistance = 1.24f;
+#if UNITY_EDITOR || DEBUG
+    private SwordDefinition PairSword => Equipment;
+#else
+    private SwordDefinition PairSword => null;
+#endif
+    private float PairDistance => PairSword ? PairSword.pairDistance : 1.24f;
     private CombatHealth victim;
     private bool connected;
     internal bool PerformingRiposte => Current == Phase.Riposte;
@@ -158,7 +163,7 @@ public sealed partial class PlayerCombat : NetworkBehaviour
         if (target.InPair) { riposteReason = "claimed"; return true; }
         if (!TryPayAttack(Phase.Light)) { riposteReason = "stamina"; return true; }
         Vector3 facing = Flat(target.transform.position - transform.position).normalized;
-        if (!target.TryClaim(health, facing, ripostePlayback)) return true;
+        if (!target.TryClaim(health, facing, ripostePlayback, PairSword)) return true;
         victim = target;
         connected = false;
         Vector3 destination = target.transform.position - facing * PairDistance;

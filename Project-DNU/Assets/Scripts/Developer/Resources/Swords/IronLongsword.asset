@@ -30,3 +30,6 @@ MonoBehaviour:
   heavyHitstopMultiplier: 1.15
   cameraImpactMultiplier: 1.1
   riposteDamageMultiplier: 1.2
+  riposteAttacker: LongswordRiposte
+  riposteVictim: LongswordRiposteVictim
+  pairDistance: 1.24

@@ -286,7 +286,7 @@ public sealed partial class CombatHealth : NetworkBehaviour
     internal Vector3 PairForward => IsSpawned ? pairFacing.Value : localFacing;
     internal float PairAge => (float)(ImpactClock - PairStart);
     internal float PairSpeed => IsSpawned ? pairRate.Value : localRate;
-    internal const float Contact = 17f / 30f, Freeze = 0.105f, Hold = 3f, Length = Contact + Hold + 19f / 30f;
+    internal const float Contact = 17f / 30f, Freeze = 0.105f, Hold = 1.5f, Length = Contact + Hold + 19f / 30f;
     internal float PairTime
     {
         get
@@ -300,25 +300,33 @@ public sealed partial class CombatHealth : NetworkBehaviour
     internal bool ValidVictim => isActiveAndEnabled && !IsDead && IsPostureBroken &&
         !consumedBreak && impactAnimator != null && impactAnimator.HasState(0, VictimState) &&
         (impactCombat != null ? impactCombat.CanReceiveRiposte : DummyReaction == CombatReaction.None);
-    internal bool TryClaim(CombatHealth attacker, Vector3 forward, float rate)
+    // Capture both state hashes on the authority at claim time, independent of equipment replication order.
+    private readonly NetworkVariable<int> pairState = new();
+    private int localPairState;
+    internal bool TryClaim(CombatHealth attacker, Vector3 forward, float rate, SwordDefinition sword)
     {
         if (!CanModifyHealth() || !ValidVictim || InPair || attacker == null || attacker == this ||
             attacker.InPair || attacker.IsDead || attacker.IsPostureBroken || !attacker.CanModifyHealth()) return false;
+        int strike = sword ? Animator.StringToHash("Base Layer." + sword.riposteAttacker) : StrikeState;
+        int reaction = sword ? Animator.StringToHash("Base Layer." + sword.riposteVictim) : VictimState;
+        if (!attacker.impactAnimator || !attacker.impactAnimator.HasState(0, strike) ||
+            !impactAnimator.HasState(0, reaction)) return false;
         claimant = attacker;
         double start = ImpactClock + (IsSpawned ? 0.10 : 0);
-        SetPair(start, -forward, rate);
-        attacker.SetPair(start, forward, rate);
+        SetPair(start, -forward, rate, reaction);
+        attacker.SetPair(start, forward, rate, strike);
         return true;
     }
-    private void SetPair(double start, Vector3 facing, float rate)
+    private void SetPair(double start, Vector3 facing, float rate, int state = 0)
     {
         if (IsSpawned)
         {
+            pairState.Value = state;
             pairFacing.Value = facing;
             pairRate.Value = rate;
             pairClock.Value = start;
         }
-        else { localClock = start; localFacing = facing; localRate = rate; }
+        else { localPairState = state; localClock = start; localFacing = facing; localRate = rate; }
     }
     internal bool ClaimedBy(CombatHealth actor) => InPair && claimant == actor && actor != null;
     internal bool CriticalHit(CombatHealth actor, float damage)
@@ -361,7 +369,7 @@ public sealed partial class CombatHealth : NetworkBehaviour
     {
         if (impactAnimator == null || !InPair) return;
         float time = PairTime;
-        int state = attacker ? StrikeState : VictimState;
+        int state = IsSpawned ? pairState.Value : localPairState;
         if (shownClock != PairStart)
         {
             shownClock = PairStart;
