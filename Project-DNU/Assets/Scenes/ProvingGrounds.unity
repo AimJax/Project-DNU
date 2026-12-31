@@ -788,6 +788,75 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 736a1222e7db26d448f7fe0df858bbd0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SteamLobbyManager
+--- !u!1001 &857384581
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 3774371849198939658, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_InScenePlaced
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 3774371849198939658, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: GlobalObjectIdHash
+      value: 2742819451
+      objectReference: {fileID: 0}
+    - target: {fileID: 3774371849198939658, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: InScenePlacedSourceGlobalObjectIdHash
+      value: 3393996619
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: -3.262019
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 6.6318865
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 3876221900031999839, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 9215716365620977254, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
+      propertyPath: m_Name
+      value: PF_IronShortswordPickup
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 43422d8ea21622443ad0a496dda7af18, type: 3}
 --- !u!1 &861034310
 GameObject:
   m_ObjectHideFlags: 0
@@ -2806,6 +2875,7 @@ MonoBehaviour:
   maxSlots: 20
   itemCatalog:
   - {fileID: 11400000, guid: 1604fda8e3cb82b44a98de5dacbe3f29, type: 2}
+  - {fileID: 11400000, guid: 9d137a1f7a7f14c469175f520544b997, type: 2}
   items: []
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
@@ -2831,3 +2901,4 @@ SceneRoots:
   - {fileID: 871669923}
   - {fileID: 861034312}
   - {fileID: 2111469407}
+  - {fileID: 857384581}

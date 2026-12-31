@@ -514,6 +514,7 @@ MonoBehaviour:
   maxSlots: 20
   itemCatalog:
   - {fileID: 11400000, guid: 1604fda8e3cb82b44a98de5dacbe3f29, type: 2}
+  - {fileID: 11400000, guid: 9d137a1f7a7f14c469175f520544b997, type: 2}
   items: []
 --- !u!114 &4588156446065765859
 MonoBehaviour:

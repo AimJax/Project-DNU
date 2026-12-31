@@ -1,5 +1,21 @@
 using UnityEngine;
 
+public enum ItemCategory
+{
+    Miscellaneous,
+    Consumable,
+    Equipment,
+    Material,
+    Quest
+}
+
+public enum EquipmentSlot
+{
+    None,
+    MainHand,
+    OffHand
+}
+
 public enum ItemUseEffect
 {
     None,
@@ -17,6 +33,10 @@ public class ItemData : ScriptableObject
 
     [TextArea(2, 5)]
     public string description;
+
+    [Header("Classification")]
+    public ItemCategory category =
+        ItemCategory.Miscellaneous;
 
     [Header("Visual")]
     public Sprite icon;
@@ -38,4 +58,8 @@ public class ItemData : ScriptableObject
 
     [Min(0f)]
     public float healAmount = 25f;
+
+    [Header("Equipment")]
+    public EquipmentSlot equipmentSlot =
+        EquipmentSlot.None;
 }
