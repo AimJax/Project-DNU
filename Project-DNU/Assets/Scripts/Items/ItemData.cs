@@ -41,6 +41,7 @@ public class ItemData : ScriptableObject
     [Header("Visual")]
     public Sprite icon;
     public GameObject worldPrefab;
+    public GameObject equippedPrefab;
 
     [Header("Inventory")]
     public bool stackable = true;

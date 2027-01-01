@@ -18,6 +18,7 @@ MonoBehaviour:
   category: 2
   icon: {fileID: 21300000, guid: 162b9e00eedb87c43ae82b8a325b1884, type: 3}
   worldPrefab: {fileID: 9215716365620977254, guid: d0e5a88f75b47bf48a67031f1e1f2503, type: 3}
+  equippedPrefab: {fileID: 3160551946642492534, guid: e9735d1575d169e46bba579209e76bb1, type: 3}
   stackable: 0
   maxStack: 1
   baseValue: 200

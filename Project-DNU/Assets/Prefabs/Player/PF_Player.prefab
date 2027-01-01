@@ -196,6 +196,7 @@ GameObject:
   - component: {fileID: -3965316969352908193}
   - component: {fileID: 7380026866784079762}
   - component: {fileID: -4644130842189874778}
+  - component: {fileID: -1504993398392103226}
   m_Layer: 3
   m_Name: PF_Player
   m_TagString: Untagged
@@ -640,6 +641,21 @@ MonoBehaviour:
   - {fileID: 11400000, guid: f7c2481ee2119d94184738422aefbb83, type: 2}
   - {fileID: 11400000, guid: 60a5c46ae7941f54a963d6541c2515aa, type: 2}
   - {fileID: 11400000, guid: ac7f28f795ee2574eb9ca0f5acc107df, type: 2}
+--- !u!114 &-1504993398392103226
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1616471208814355239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8b4540c2964596345ba6e8ff7bc1bdaf, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerOffHandVisual
+  localPosition: {x: 0, y: 0.09, z: 0}
+  localRotation: {x: 0, y: 0, z: 0}
+  localScale: {x: 1, y: 1, z: 1}
 --- !u!1 &2037324715735454167
 GameObject:
   m_ObjectHideFlags: 0
