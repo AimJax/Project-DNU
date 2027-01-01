@@ -65,4 +65,11 @@ public class ItemData : ScriptableObject
         EquipmentSlot.None;
 
     public bool twoHanded = false;
+
+    [Header("Item Stats")]
+    [Min(0f)]
+    public float weight = 0f;
+
+    [Min(0)]
+    public int maxDurability = 0;
 }

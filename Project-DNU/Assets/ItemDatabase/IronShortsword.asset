@@ -26,3 +26,5 @@ MonoBehaviour:
   healAmount: 25
   equipmentSlot: 1
   twoHanded: 0
+  weight: 1
+  maxDurability: 100

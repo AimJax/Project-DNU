@@ -51,8 +51,7 @@ public class InventoryUI : MonoBehaviour
     private GUIStyle detailTextStyle;
     private GUIStyle useButtonStyle;
 
-    [RuntimeInitializeOnLoadMethod(
-        RuntimeInitializeLoadType.BeforeSceneLoad)]
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Initialize()
     {
         GameObject system = new GameObject("Inventory UI");
@@ -816,9 +815,28 @@ public class InventoryUI : MonoBehaviour
             new Rect(0, 4, width, compact ? 22 : 35),
             "INVENTORY", titleStyle);
 
+        // TOTAL CARRY WEIGHT
+        PlayerCarryWeight carryWeight =
+            player.GetComponent<PlayerCarryWeight>();
+
+        string inventorySummary =
+            $"{usedSlots} / {maxSlots} Slots";
+
+        if (carryWeight != null &&
+            carryWeight.TryGetWeights(
+                out float bagWeight,
+                out float equippedWeight))
+        {
+            float total = bagWeight + equippedWeight;
+
+            inventorySummary += compact
+                ? $"  |  Wt: {total:0.##}"
+                : $"  |  Total Weight: {total:0.##}";
+        }
+
         GUI.Label(
             new Rect(0, compact ? 25 : 39, width, 20),
-            $"{usedSlots} / {maxSlots} Slots",
+            inventorySummary,
             textStyle);
 
         float barWidth = width - padding * 2f;
@@ -1576,7 +1594,6 @@ public class InventoryUI : MonoBehaviour
                 ? "Main Hand"
                 : "Off Hand";
 
-        // OFF HAND LOCKED
         if (slot == EquipmentSlot.OffHand &&
             equipment.IsOffHandLocked())
         {

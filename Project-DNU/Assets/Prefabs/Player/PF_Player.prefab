@@ -197,6 +197,7 @@ GameObject:
   - component: {fileID: 7380026866784079762}
   - component: {fileID: -4644130842189874778}
   - component: {fileID: -1504993398392103226}
+  - component: {fileID: -9011078887094181112}
   m_Layer: 3
   m_Name: PF_Player
   m_TagString: Untagged
@@ -656,6 +657,21 @@ MonoBehaviour:
   localPosition: {x: 0, y: 0.09, z: 0}
   localRotation: {x: 0, y: 0, z: 0}
   localScale: {x: 1, y: 1, z: 1}
+--- !u!114 &-9011078887094181112
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1616471208814355239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 70220432aed3e4f4bb5d4040adfebbe3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerCarryWeight
+  inventoryWeight: 0
+  equipmentWeight: 0
+  totalWeight: 0
 --- !u!1 &2037324715735454167
 GameObject:
   m_ObjectHideFlags: 0
