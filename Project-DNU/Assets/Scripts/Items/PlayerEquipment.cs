@@ -1,4 +1,3 @@
-
 using UnityEngine;
 using Unity.Netcode;
 using Unity.Collections;
@@ -118,6 +117,33 @@ public class PlayerEquipment : NetworkBehaviour
         );
     }
 
+    public bool IsOffHandLocked()
+    {
+        ItemData mainHand =
+            GetEquippedItem(EquipmentSlot.MainHand);
+
+        return mainHand != null &&
+               mainHand.twoHanded;
+    }
+
+    private bool IsValidEquipment(ItemData item)
+    {
+        if (item == null ||
+            item.category != ItemCategory.Equipment ||
+            item.stackable ||
+            !IsValidSlot(item.equipmentSlot))
+            return false;
+
+        if (item.twoHanded &&
+            item.equipmentSlot != EquipmentSlot.MainHand)
+            return false;
+
+        if (FindEquipment(item.itemID) != item)
+            return false;
+
+        return true;
+    }
+
     private bool CanRequest()
     {
         return isActiveAndEnabled &&
@@ -128,7 +154,8 @@ public class PlayerEquipment : NetworkBehaviour
                    playerInput) &&
                InventoryMenuFocus.IsOpen(
                    playerInput,
-                   InventoryMenuFocus.Menu.Inventory);
+                   InventoryMenuFocus.Menu.Inventory
+               );
     }
 
     private bool CanModifyEquipment()
@@ -158,20 +185,47 @@ public class PlayerEquipment : NetworkBehaviour
             stackID, out var entry))
             return false;
 
-        if (entry.item == null ||
-            entry.item.category != ItemCategory.Equipment)
+        ItemData item = entry.item;
+
+        if (!IsValidEquipment(item) ||
+            entry.quantity != 1)
             return false;
+
+        if (item.equipmentSlot == EquipmentSlot.OffHand &&
+            IsOffHandLocked())
+        {
+            Debug.Log(
+                "[DNU Equipment] Off Hand locked by two-handed weapon."
+            );
+
+            return false;
+        }
+
+        FixedString64Bytes expectedMainHand =
+            GetSlotID(EquipmentSlot.MainHand);
+
+        FixedString64Bytes expectedOffHand =
+            GetSlotID(EquipmentSlot.OffHand);
 
         if (PlayerInteraction.OnlineSession)
         {
             if (!IsSpawned || !IsOwner)
                 return false;
 
-            EquipRpc(stackID);
+            EquipRpc(
+                stackID,
+                expectedMainHand,
+                expectedOffHand
+            );
+
             return true;
         }
 
-        return ExecuteEquip(stackID);
+        return ExecuteEquip(
+            stackID,
+            expectedMainHand,
+            expectedOffHand
+        );
     }
 
     [Rpc(
@@ -179,16 +233,25 @@ public class PlayerEquipment : NetworkBehaviour
         InvokePermission = RpcInvokePermission.Owner)]
     private void EquipRpc(
         ulong stackID,
+        FixedString64Bytes expectedMainHand,
+        FixedString64Bytes expectedOffHand,
         RpcParams rpcParams = default)
     {
         if (!ValidateSender(
             rpcParams.Receive.SenderClientId))
             return;
 
-        ExecuteEquip(stackID);
+        ExecuteEquip(
+            stackID,
+            expectedMainHand,
+            expectedOffHand
+        );
     }
 
-    private bool ExecuteEquip(ulong stackID)
+    private bool ExecuteEquip(
+        ulong stackID,
+        FixedString64Bytes expectedMainHand,
+        FixedString64Bytes expectedOffHand)
     {
         if (!CanModifyEquipment() ||
             !inventory.TryGetStack(
@@ -197,42 +260,131 @@ public class PlayerEquipment : NetworkBehaviour
 
         ItemData item = entry.item;
 
-        if (item == null ||
-            item.category != ItemCategory.Equipment ||
-            item.stackable ||
-            entry.quantity != 1 ||
-            !IsValidSlot(item.equipmentSlot))
-            return false;
-
-        if (FindEquipment(item.itemID) != item)
+        if (!IsValidEquipment(item) ||
+            entry.quantity != 1)
             return false;
 
         if (System.Text.Encoding.UTF8.GetByteCount(
             item.itemID) > 61)
             return false;
 
-        EquipmentSlot slot = item.equipmentSlot;
+        FixedString64Bytes currentMainHand =
+            GetSlotID(EquipmentSlot.MainHand);
 
-        if (GetSlotID(slot).Length != 0)
+        FixedString64Bytes currentOffHand =
+            GetSlotID(EquipmentSlot.OffHand);
+
+        // Reject outdated equipment requests.
+        if (!currentMainHand.Equals(expectedMainHand) ||
+            !currentOffHand.Equals(expectedOffHand))
         {
             Debug.Log(
-                "[DNU Equipment] Slot already occupied."
+                "[DNU Equipment] Equipment changed. Request cancelled."
             );
+
             return false;
+        }
+
+        ItemData mainHand =
+            FindEquipment(currentMainHand.ToString());
+
+        ItemData offHand =
+            FindEquipment(currentOffHand.ToString());
+
+        if (currentMainHand.Length != 0 &&
+            (!IsValidEquipment(mainHand) ||
+             mainHand.equipmentSlot != EquipmentSlot.MainHand))
+            return false;
+
+        if (currentOffHand.Length != 0 &&
+            (!IsValidEquipment(offHand) ||
+             offHand.equipmentSlot != EquipmentSlot.OffHand))
+            return false;
+
+        EquipmentSlot slot = item.equipmentSlot;
+
+        // OFF HAND LOCK
+        if (slot == EquipmentSlot.OffHand &&
+            mainHand != null &&
+            mainHand.twoHanded)
+        {
+            Debug.Log(
+                "[DNU Equipment] Off Hand locked by two-handed weapon."
+            );
+
+            return false;
+        }
+
+        ItemData previousItem =
+            slot == EquipmentSlot.MainHand
+                ? mainHand
+                : offHand;
+
+        // No need to swap identical items.
+        if (previousItem == item)
+            return false;
+
+        ItemData displacedOffHand = null;
+
+        // TWO-HANDED WEAPON
+        if (item.twoHanded &&
+            slot == EquipmentSlot.MainHand)
+        {
+            displacedOffHand = offHand;
         }
 
         FixedString64Bytes itemID =
             new FixedString64Bytes(item.itemID);
 
-        if (!inventory.RemoveItemFromStack(
-            stackID, item, 1))
+        // Inventory capacity and equipment exchange
+        // are validated before changing equipped slots.
+        if (!inventory.TryExchangeEquipmentStack(
+            stackID,
+            item,
+            previousItem,
+            displacedOffHand))
+        {
+            Debug.Log(
+                "[DNU Equipment] Equip cancelled."
+            );
+
             return false;
+        }
+
+        // Return Off Hand item and clear the slot.
+        if (displacedOffHand != null)
+        {
+            SetSlotID(
+                EquipmentSlot.OffHand,
+                default
+            );
+
+            Debug.Log(
+                $"[DNU Equipment] Returned {displacedOffHand.itemName} to inventory."
+            );
+        }
 
         SetSlotID(slot, itemID);
 
-        Debug.Log(
-            $"[DNU Equipment] Equipped {item.itemName}"
-        );
+        if (previousItem != null)
+        {
+            Debug.Log(
+                $"[DNU Equipment] Swapped {previousItem.itemName} -> {item.itemName}"
+            );
+        }
+        else
+        {
+            Debug.Log(
+                $"[DNU Equipment] Equipped {item.itemName}"
+            );
+        }
+
+        if (item.twoHanded)
+        {
+            Debug.Log(
+                "[DNU Equipment] Two-handed weapon equipped. Off Hand locked."
+            );
+        }
 
         return true;
     }
@@ -242,7 +394,8 @@ public class PlayerEquipment : NetworkBehaviour
         if (!CanRequest() || !IsValidSlot(slot))
             return false;
 
-        FixedString64Bytes expectedID = GetSlotID(slot);
+        FixedString64Bytes expectedID =
+            GetSlotID(slot);
 
         if (expectedID.Length == 0)
             return false;
@@ -252,11 +405,18 @@ public class PlayerEquipment : NetworkBehaviour
             if (!IsSpawned || !IsOwner)
                 return false;
 
-            UnequipRpc((byte)slot, expectedID);
+            UnequipRpc(
+                (byte)slot,
+                expectedID
+            );
+
             return true;
         }
 
-        return ExecuteUnequip(slot, expectedID);
+        return ExecuteUnequip(
+            slot,
+            expectedID
+        );
     }
 
     [Rpc(
@@ -285,7 +445,8 @@ public class PlayerEquipment : NetworkBehaviour
             !IsValidSlot(slot))
             return false;
 
-        FixedString64Bytes currentID = GetSlotID(slot);
+        FixedString64Bytes currentID =
+            GetSlotID(slot);
 
         if (currentID.Length == 0 ||
             !currentID.Equals(expectedID))
@@ -295,8 +456,7 @@ public class PlayerEquipment : NetworkBehaviour
             currentID.ToString()
         );
 
-        if (item == null ||
-            item.category != ItemCategory.Equipment ||
+        if (!IsValidEquipment(item) ||
             item.equipmentSlot != slot)
             return false;
 
@@ -305,6 +465,7 @@ public class PlayerEquipment : NetworkBehaviour
             Debug.Log(
                 "[DNU Equipment] Inventory is full."
             );
+
             return false;
         }
 
@@ -316,6 +477,14 @@ public class PlayerEquipment : NetworkBehaviour
         Debug.Log(
             $"[DNU Equipment] Unequipped {item.itemName}"
         );
+
+        if (item.twoHanded &&
+            slot == EquipmentSlot.MainHand)
+        {
+            Debug.Log(
+                "[DNU Equipment] Off Hand unlocked."
+            );
+        }
 
         return true;
     }

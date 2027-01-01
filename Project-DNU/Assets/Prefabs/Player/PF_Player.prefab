@@ -516,6 +516,9 @@ MonoBehaviour:
   itemCatalog:
   - {fileID: 11400000, guid: 1604fda8e3cb82b44a98de5dacbe3f29, type: 2}
   - {fileID: 11400000, guid: 9d137a1f7a7f14c469175f520544b997, type: 2}
+  - {fileID: 11400000, guid: f7c2481ee2119d94184738422aefbb83, type: 2}
+  - {fileID: 11400000, guid: 60a5c46ae7941f54a963d6541c2515aa, type: 2}
+  - {fileID: 11400000, guid: ac7f28f795ee2574eb9ca0f5acc107df, type: 2}
   items: []
 --- !u!114 &4588156446065765859
 MonoBehaviour:
@@ -634,6 +637,9 @@ MonoBehaviour:
   ShowTopMostFoldoutHeaderGroup: 1
   equipmentCatalog:
   - {fileID: 11400000, guid: 9d137a1f7a7f14c469175f520544b997, type: 2}
+  - {fileID: 11400000, guid: f7c2481ee2119d94184738422aefbb83, type: 2}
+  - {fileID: 11400000, guid: 60a5c46ae7941f54a963d6541c2515aa, type: 2}
+  - {fileID: 11400000, guid: ac7f28f795ee2574eb9ca0f5acc107df, type: 2}
 --- !u!1 &2037324715735454167
 GameObject:
   m_ObjectHideFlags: 0

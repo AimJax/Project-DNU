@@ -62,4 +62,6 @@ public class ItemData : ScriptableObject
     [Header("Equipment")]
     public EquipmentSlot equipmentSlot =
         EquipmentSlot.None;
+
+    public bool twoHanded = false;
 }

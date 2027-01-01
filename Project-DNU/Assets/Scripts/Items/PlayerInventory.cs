@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -43,7 +42,7 @@ public struct NetworkInventorySlot :
 
 public class PlayerInventory : NetworkBehaviour
 {
-    [System.Serializable]
+    [Serializable]
     public class InventorySlot
     {
         public ItemData item;
@@ -56,6 +55,7 @@ public class PlayerInventory : NetworkBehaviour
 #if UNITY_EDITOR || DEBUG
     internal IReadOnlyList<ItemData> DebugCatalog => itemCatalog;
 #endif
+
     [Header("Inventory Settings")]
     [Min(1)]
     public int maxSlots = 20;
@@ -168,8 +168,7 @@ public class PlayerInventory : NetworkBehaviour
             if (!IsValidItemID(entry.itemID))
             {
                 Debug.LogError(
-                    $"[DNU Inventory] Invalid Item ID: " +
-                    $"{entry.itemName}",
+                    $"[DNU Inventory] Invalid Item ID: {entry.itemName}",
                     this
                 );
 
@@ -239,8 +238,7 @@ public class PlayerInventory : NetworkBehaviour
         if (!IsValidItemID(item.itemID))
         {
             Debug.LogWarning(
-                $"[DNU Inventory] Rejected invalid Item ID: " +
-                $"{item.itemName}",
+                $"[DNU Inventory] Rejected invalid Item ID: {item.itemName}",
                 this
             );
 
@@ -250,8 +248,7 @@ public class PlayerInventory : NetworkBehaviour
         if (duplicateIDs.Contains(item.itemID))
         {
             Debug.LogWarning(
-                $"[DNU Inventory] Rejected duplicate Item ID: " +
-                $"{item.itemID}",
+                $"[DNU Inventory] Rejected duplicate Item ID: {item.itemID}",
                 this
             );
 
@@ -261,8 +258,7 @@ public class PlayerInventory : NetworkBehaviour
         if (!IsRegisteredItem(item))
         {
             Debug.LogWarning(
-                $"[DNU Inventory] Item is not registered: " +
-                $"{item.itemID}",
+                $"[DNU Inventory] Item is not registered: {item.itemID}",
                 this
             );
 
@@ -367,25 +363,19 @@ public class PlayerInventory : NetworkBehaviour
             OnNetworkListChanged;
 
         if (!IsServer && !isSharedInventory)
-        {
             items.Clear();
-        }
     }
 
     public override void OnGainedOwnership()
     {
         if (IsSpawned && !isSharedInventory)
-        {
             RebuildFromNetworkList();
-        }
     }
 
     public override void OnLostOwnership()
     {
         if (!IsServer && !isSharedInventory)
-        {
             items.Clear();
-        }
     }
 
     private void OnNetworkListChanged(
@@ -656,6 +646,159 @@ public class PlayerInventory : NetworkBehaviour
         }
 
         return false;
+    }
+
+    // NORMAL EQUIPMENT SWAP
+    internal bool TrySwapEquipmentStack(
+        ulong stackID,
+        ItemData expectedItem,
+        ItemData replacementItem)
+    {
+        if (replacementItem == null)
+            return false;
+
+        return TryExchangeEquipmentStack(
+            stackID,
+            expectedItem,
+            replacementItem,
+            null
+        );
+    }
+
+    // TWO-HANDED EQUIPMENT TRANSACTION
+    internal bool TryExchangeEquipmentStack(
+        ulong stackID,
+        ItemData expectedItem,
+        ItemData previousInSlot,
+        ItemData displacedOffHand)
+    {
+        if (!CanModifyInventory ||
+            isSharedInventory ||
+            stackID == 0)
+            return false;
+
+        if (!ValidateStoredItems())
+            return false;
+
+        if (!IsValidEquipment(expectedItem))
+            return false;
+
+        if (previousInSlot != null)
+        {
+            if (!IsValidEquipment(previousInSlot) ||
+                previousInSlot.equipmentSlot !=
+                expectedItem.equipmentSlot)
+                return false;
+        }
+
+        if (displacedOffHand != null)
+        {
+            if (!expectedItem.twoHanded ||
+                expectedItem.equipmentSlot != EquipmentSlot.MainHand)
+                return false;
+
+            if (!IsValidEquipment(displacedOffHand) ||
+                displacedOffHand.twoHanded ||
+                displacedOffHand.equipmentSlot != EquipmentSlot.OffHand)
+                return false;
+        }
+
+        int returnedItems = 0;
+
+        if (previousInSlot != null)
+            returnedItems++;
+
+        if (displacedOffHand != null)
+            returnedItems++;
+
+        int requiredSlots =
+            items.Count - 1 + returnedItems;
+
+        if (requiredSlots > maxSlots)
+        {
+            Debug.Log(
+                "[DNU Equipment] Not enough inventory space."
+            );
+
+            return false;
+        }
+
+        int selectedIndex = -1;
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            InventorySlot slot = items[i];
+
+            if (slot.stackID != stackID)
+                continue;
+
+            if (slot.item != expectedItem ||
+                slot.quantity != 1)
+                return false;
+
+            selectedIndex = i;
+            break;
+        }
+
+        if (selectedIndex < 0)
+            return false;
+
+        // All validation completed before changing inventory.
+        items.RemoveAt(selectedIndex);
+
+        int insertIndex = selectedIndex;
+
+        if (previousInSlot != null)
+        {
+            items.Insert(
+                insertIndex,
+                new InventorySlot
+                {
+                    item = previousInSlot,
+                    quantity = 1,
+                    stackID = AllocateStackID()
+                }
+            );
+
+            insertIndex++;
+        }
+
+        if (displacedOffHand != null)
+        {
+            items.Insert(
+                insertIndex,
+                new InventorySlot
+                {
+                    item = displacedOffHand,
+                    quantity = 1,
+                    stackID = AllocateStackID()
+                }
+            );
+        }
+
+        SyncToNetworkList();
+
+        return true;
+    }
+
+    private bool IsValidEquipment(ItemData item)
+    {
+        if (!ValidateItem(item))
+            return false;
+
+        if (item.category != ItemCategory.Equipment ||
+            item.stackable)
+            return false;
+
+        if (item.equipmentSlot != EquipmentSlot.MainHand &&
+            item.equipmentSlot != EquipmentSlot.OffHand)
+            return false;
+
+        if (item.twoHanded &&
+            item.equipmentSlot != EquipmentSlot.MainHand)
+            return false;
+
+        return true;
     }
 
     public bool RemoveItemFromStack(

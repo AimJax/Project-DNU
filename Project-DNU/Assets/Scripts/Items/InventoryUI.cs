@@ -1,4 +1,3 @@
-
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -57,7 +56,6 @@ public class InventoryUI : MonoBehaviour
     private static void Initialize()
     {
         GameObject system = new GameObject("Inventory UI");
-
         DontDestroyOnLoad(system);
         system.AddComponent<InventoryUI>();
     }
@@ -118,8 +116,7 @@ public class InventoryUI : MonoBehaviour
 
             foreach (InputDevice device in player.devices)
             {
-                if (!gamepadMode &&
-                    device is Keyboard keyboard)
+                if (!gamepadMode && device is Keyboard keyboard)
                 {
                     if (keyboard.iKey.wasPressedThisFrame)
                     {
@@ -158,8 +155,7 @@ public class InventoryUI : MonoBehaviour
                     }
                 }
 
-                if (gamepadMode &&
-                    device is Gamepad gamepad)
+                if (gamepadMode && device is Gamepad gamepad)
                 {
                     if (gamepad.selectButton.wasPressedThisFrame)
                     {
@@ -213,16 +209,14 @@ public class InventoryUI : MonoBehaviour
     private void ToggleInventory(PlayerInput player)
     {
         if (InventoryMenuFocus.IsOpen(
-            player,
-            InventoryMenuFocus.Menu.Inventory))
+            player, InventoryMenuFocus.Menu.Inventory))
         {
             CloseInventory(player);
             return;
         }
 
         if (InventoryMenuFocus.Open(
-            player,
-            InventoryMenuFocus.Menu.Inventory))
+            player, InventoryMenuFocus.Menu.Inventory))
         {
             opened[player] = 0;
         }
@@ -234,8 +228,7 @@ public class InventoryUI : MonoBehaviour
         opened.Remove(player);
 
         InventoryMenuFocus.Close(
-            player,
-            InventoryMenuFocus.Menu.Inventory);
+            player, InventoryMenuFocus.Menu.Inventory);
     }
 
     private void MoveSelection(
@@ -258,8 +251,7 @@ public class InventoryUI : MonoBehaviour
             player.GetComponent<PlayerEquipment>() != null;
 
         selected = Mathf.Clamp(
-            selected,
-            0,
+            selected, 0,
             maxSlots + (hasEquipment ? 1 : -1));
 
         int rows =
@@ -272,8 +264,7 @@ public class InventoryUI : MonoBehaviour
                 opened[player] = maxSlots +
                     Mathf.Clamp(
                         selected - maxSlots + vertical,
-                        0,
-                        1);
+                        0, 1);
             }
             else if (horizontal < 0)
             {
@@ -294,8 +285,7 @@ public class InventoryUI : MonoBehaviour
              selected == maxSlots - 1))
         {
             opened[player] = maxSlots +
-                (selected / Columns < (rows + 1) / 2
-                    ? 0 : 1);
+                (selected / Columns < (rows + 1) / 2 ? 0 : 1);
 
             return;
         }
@@ -314,8 +304,7 @@ public class InventoryUI : MonoBehaviour
         int targetIndex =
             targetRow * Columns + targetColumn;
 
-        if (targetIndex < 0 ||
-            targetIndex >= maxSlots)
+        if (targetIndex < 0 || targetIndex >= maxSlots)
             return;
 
         opened[player] = targetIndex;
@@ -360,12 +349,14 @@ public class InventoryUI : MonoBehaviour
         PlayerEquipment equipment =
             player.GetComponent<PlayerEquipment>();
 
-        int maxSlots =
-            Mathf.Max(1, inventory.maxSlots);
+        int maxSlots = Mathf.Max(1, inventory.maxSlots);
 
         if (equipment != null && index >= maxSlots)
         {
             int slotIndex = index - maxSlots;
+
+            if (slotIndex == 1 && equipment.IsOffHandLocked())
+                return;
 
             if (slotIndex == 0 || slotIndex == 1)
             {
@@ -472,9 +463,7 @@ public class InventoryUI : MonoBehaviour
             selection.maximum = entry.quantity;
 
             selection.amount = Mathf.Clamp(
-                selection.amount,
-                1,
-                selection.maximum);
+                selection.amount, 1, selection.maximum);
 
             return true;
         }
@@ -502,8 +491,7 @@ public class InventoryUI : MonoBehaviour
         if (itemDrop != null)
         {
             itemDrop.RequestDrop(
-                selection.stackID,
-                selection.amount);
+                selection.stackID, selection.amount);
         }
     }
 
@@ -513,8 +501,7 @@ public class InventoryUI : MonoBehaviour
     {
         selection.amount = Mathf.Clamp(
             selection.amount + direction,
-            1,
-            selection.maximum);
+            1, selection.maximum);
     }
 
     private void HandleQuantityRepeat(
@@ -532,21 +519,15 @@ public class InventoryUI : MonoBehaviour
         if (selection.repeatDirection != direction)
         {
             selection.repeatDirection = direction;
-
             ChangeQuantity(selection, direction);
-
-            selection.nextRepeatTime =
-                now + RepeatDelay;
-
+            selection.nextRepeatTime = now + RepeatDelay;
             return;
         }
 
         if (now >= selection.nextRepeatTime)
         {
             ChangeQuantity(selection, direction);
-
-            selection.nextRepeatTime =
-                now + RepeatInterval;
+            selection.nextRepeatTime = now + RepeatInterval;
         }
     }
 
@@ -784,8 +765,7 @@ public class InventoryUI : MonoBehaviour
             player.GetComponent<PlayerEquipment>();
 
         selected = Mathf.Clamp(
-            selected,
-            0,
+            selected, 0,
             maxSlots + (equipment != null ? 1 : -1));
 
         Rect viewport = cam.pixelRect;
@@ -834,8 +814,7 @@ public class InventoryUI : MonoBehaviour
 
         GUI.Label(
             new Rect(0, 4, width, compact ? 22 : 35),
-            "INVENTORY",
-            titleStyle);
+            "INVENTORY", titleStyle);
 
         GUI.Label(
             new Rect(0, compact ? 25 : 39, width, 20),
@@ -851,8 +830,7 @@ public class InventoryUI : MonoBehaviour
 
         DrawRectangle(
             new Rect(
-                padding,
-                barY,
+                padding, barY,
                 barWidth * Mathf.Clamp01(
                     (float)usedSlots / maxSlots),
                 4),
@@ -888,19 +866,16 @@ public class InventoryUI : MonoBehaviour
         if (slotWidth > 4f && slotHeight > 4f)
         {
             float gridWidth =
-                Columns * slotWidth +
-                gap * (Columns - 1);
+                Columns * slotWidth + gap * (Columns - 1);
 
             float startX =
                 padding + (bagAreaWidth - gridWidth) / 2f;
 
             float actualGridHeight =
-                rows * slotHeight +
-                gap * (rows - 1);
+                rows * slotHeight + gap * (rows - 1);
 
             float startY =
-                header +
-                (gridHeight - actualGridHeight) / 2f;
+                header + (gridHeight - actualGridHeight) / 2f;
 
             for (int i = 0; i < maxSlots; i++)
             {
@@ -910,8 +885,7 @@ public class InventoryUI : MonoBehaviour
                 Rect slot = new Rect(
                     startX + column * (slotWidth + gap),
                     startY + row * (slotHeight + gap),
-                    slotWidth,
-                    slotHeight);
+                    slotWidth, slotHeight);
 
                 Event currentEvent = Event.current;
 
@@ -925,10 +899,7 @@ public class InventoryUI : MonoBehaviour
                 }
 
                 DrawSlot(
-                    slot,
-                    inventory,
-                    i,
-                    i == selected);
+                    slot, inventory, i, i == selected);
             }
         }
 
@@ -944,12 +915,9 @@ public class InventoryUI : MonoBehaviour
 
             GUI.Label(
                 new Rect(
-                    panelX,
-                    header,
-                    equipmentWidth,
-                    labelHeight),
-                "EQUIPMENT",
-                textStyle);
+                    panelX, header,
+                    equipmentWidth, labelHeight),
+                "EQUIPMENT", textStyle);
 
             for (int i = 0; i < 2; i++)
             {
@@ -962,8 +930,7 @@ public class InventoryUI : MonoBehaviour
                     panelX,
                     header + labelHeight + gap +
                         i * (cardHeight + gap),
-                    equipmentWidth,
-                    cardHeight);
+                    equipmentWidth, cardHeight);
 
                 if (cardHeight > 4f)
                 {
@@ -982,6 +949,8 @@ public class InventoryUI : MonoBehaviour
                         card,
                         equipSlot,
                         equipment.GetEquippedItem(equipSlot),
+                        equipSlot == EquipmentSlot.OffHand &&
+                            equipment.IsOffHandLocked(),
                         selected == maxSlots + i,
                         compact);
                 }
@@ -1002,21 +971,14 @@ public class InventoryUI : MonoBehaviour
                     : EquipmentSlot.OffHand;
 
             DrawEquipmentDetails(
-                details,
-                player,
-                equipment,
-                equipSlot,
-                selected,
-                compact);
+                details, player, equipment,
+                equipSlot, selected, compact);
         }
         else
         {
             DrawItemDetails(
-                details,
-                player,
-                inventory,
-                selected,
-                compact);
+                details, player, inventory,
+                selected, compact);
         }
 
         bool gamepadMode =
@@ -1035,17 +997,13 @@ public class InventoryUI : MonoBehaviour
 
         GUI.Label(
             new Rect(0, height - footer, width, footer),
-            controls,
-            textStyle);
+            controls, textStyle);
 
         if (quantities.TryGetValue(
             player, out QuantitySelection selection))
         {
             DrawQuantityPopup(
-                player,
-                selection,
-                width,
-                height);
+                player, selection, width, height);
         }
 
         GUI.EndGroup();
@@ -1079,8 +1037,7 @@ public class InventoryUI : MonoBehaviour
             new Rect(
                 (parentWidth - width) / 2f,
                 (parentHeight - height) / 2f,
-                width,
-                height));
+                width, height));
 
         DrawRectangle(
             new Rect(0, 0, width, height),
@@ -1096,18 +1053,15 @@ public class InventoryUI : MonoBehaviour
 
         GUI.Label(
             new Rect(0, 5 * scale, width, 30 * scale),
-            "DROP ITEM",
-            titleStyle);
+            "DROP ITEM", titleStyle);
 
         GUI.Label(
             new Rect(0, 35 * scale, width, 20 * scale),
-            selection.item.itemName,
-            textStyle);
+            selection.item.itemName, textStyle);
 
         GUI.Label(
             new Rect(0, 55 * scale, width, 20 * scale),
-            $"Available: {selection.maximum}",
-            textStyle);
+            $"Available: {selection.maximum}", textStyle);
 
         float buttonSize = compact ? 28f : 38f;
         float buttonY = 80 * scale;
@@ -1117,12 +1071,9 @@ public class InventoryUI : MonoBehaviour
 
         if (DrawButton(
             new Rect(
-                padding,
-                buttonY,
-                buttonSize,
-                buttonHeight),
-            "-",
-            mouseAllowed))
+                padding, buttonY,
+                buttonSize, buttonHeight),
+            "-", mouseAllowed))
         {
             ChangeQuantity(selection, -1);
         }
@@ -1130,11 +1081,8 @@ public class InventoryUI : MonoBehaviour
         if (DrawButton(
             new Rect(
                 width - padding - buttonSize,
-                buttonY,
-                buttonSize,
-                buttonHeight),
-            "+",
-            mouseAllowed))
+                buttonY, buttonSize, buttonHeight),
+            "+", mouseAllowed))
         {
             ChangeQuantity(selection, 1);
         }
@@ -1149,24 +1097,17 @@ public class InventoryUI : MonoBehaviour
             titleStyle);
 
         Rect slider = new Rect(
-            padding,
-            120 * scale,
-            width - padding * 2,
-            9 * scale);
+            padding, 120 * scale,
+            width - padding * 2, 9 * scale);
 
         DrawQuantitySlider(
-            slider,
-            selection,
-            mouseAllowed);
+            slider, selection, mouseAllowed);
 
         if (DrawButton(
             new Rect(
-                padding,
-                140 * scale,
-                width - padding * 2,
-                24 * scale),
-            "MAX",
-            mouseAllowed))
+                padding, 140 * scale,
+                width - padding * 2, 24 * scale),
+            "MAX", mouseAllowed))
         {
             selection.amount = selection.maximum;
         }
@@ -1178,19 +1119,14 @@ public class InventoryUI : MonoBehaviour
 
         bool cancel = DrawButton(
             new Rect(
-                padding,
-                actionY,
-                actionWidth,
-                28 * scale),
-            "CANCEL",
-            mouseAllowed);
+                padding, actionY,
+                actionWidth, 28 * scale),
+            "CANCEL", mouseAllowed);
 
         bool confirm = DrawButton(
             new Rect(
                 padding + actionWidth + 6,
-                actionY,
-                actionWidth,
-                28 * scale),
+                actionY, actionWidth, 28 * scale),
             $"DROP x{selection.amount}",
             mouseAllowed);
 
@@ -1210,19 +1146,15 @@ public class InventoryUI : MonoBehaviour
 
         GUI.Label(
             new Rect(0, 205 * scale, width, 20 * scale),
-            controls,
-            textStyle);
+            controls, textStyle);
 
         GUI.EndGroup();
 
         if (cancel)
-        {
             quantities.Remove(player);
-        }
+
         else if (confirm)
-        {
             ConfirmQuantity(player);
-        }
     }
 
     private void DrawQuantitySlider(
@@ -1233,10 +1165,8 @@ public class InventoryUI : MonoBehaviour
         Event current = Event.current;
 
         Rect hitArea = new Rect(
-            slider.x,
-            slider.y - 7f,
-            slider.width,
-            slider.height + 14f);
+            slider.x, slider.y - 7f,
+            slider.width, slider.height + 14f);
 
         if (mouseAllowed)
         {
@@ -1247,8 +1177,7 @@ public class InventoryUI : MonoBehaviour
                 selection.dragging = true;
 
                 SetSliderQuantity(
-                    slider,
-                    selection,
+                    slider, selection,
                     current.mousePosition.x);
 
                 current.Use();
@@ -1258,8 +1187,7 @@ public class InventoryUI : MonoBehaviour
                      selection.dragging)
             {
                 SetSliderQuantity(
-                    slider,
-                    selection,
+                    slider, selection,
                     current.mousePosition.x);
 
                 current.Use();
@@ -1286,8 +1214,7 @@ public class InventoryUI : MonoBehaviour
 
         DrawRectangle(
             new Rect(
-                slider.x,
-                slider.y,
+                slider.x, slider.y,
                 slider.width * ratio,
                 slider.height),
             accentColor);
@@ -1310,18 +1237,13 @@ public class InventoryUI : MonoBehaviour
         float mouseX)
     {
         float position = Mathf.InverseLerp(
-            slider.x,
-            slider.xMax,
-            mouseX);
+            slider.x, slider.xMax, mouseX);
 
         selection.amount = Mathf.Clamp(
             Mathf.RoundToInt(
                 Mathf.Lerp(
-                    1,
-                    selection.maximum,
-                    position)),
-            1,
-            selection.maximum);
+                    1, selection.maximum, position)),
+            1, selection.maximum);
     }
 
     private void DrawSlot(
@@ -1364,8 +1286,7 @@ public class InventoryUI : MonoBehaviour
 
         itemStyle.fontSize = Mathf.Clamp(
             Mathf.RoundToInt(slot.width * 0.14f),
-            8,
-            13);
+            8, 13);
 
         quantityStyle.fontSize = itemStyle.fontSize;
 
@@ -1378,8 +1299,7 @@ public class InventoryUI : MonoBehaviour
         Rect iconArea = new Rect(
             slot.center.x - content.width / 2f,
             slot.center.y - content.height / 2f,
-            content.width,
-            content.height);
+            content.width, content.height);
 
         if (content.width > 0 && content.height > 0)
         {
@@ -1398,8 +1318,7 @@ public class InventoryUI : MonoBehaviour
                 slot.yMax - quantityHeight,
                 slot.width - 6,
                 quantityHeight),
-            $"x{entry.quantity}",
-            quantityStyle);
+            $"x{entry.quantity}", quantityStyle);
     }
 
     private void DrawItemDetails(
@@ -1413,10 +1332,8 @@ public class InventoryUI : MonoBehaviour
 
         DrawRectangle(
             new Rect(
-                area.x + 1,
-                area.y + 1,
-                area.width - 2,
-                area.height - 2),
+                area.x + 1, area.y + 1,
+                area.width - 2, area.height - 2),
             emptySlotColor);
 
         detailTitleStyle.fontSize = compact ? 12 : 17;
@@ -1441,21 +1358,29 @@ public class InventoryUI : MonoBehaviour
                     area.y + pad,
                     area.width - pad * 2,
                     top),
-                "Empty Slot",
-                detailTitleStyle);
+                "Empty Slot", detailTitleStyle);
 
             return;
         }
 
         var entry = inventory.Items[index];
 
+        PlayerEquipment equipment =
+            player.GetComponent<PlayerEquipment>();
+
         bool equippable =
             entry.item.category == ItemCategory.Equipment &&
-            player.GetComponent<PlayerEquipment>() != null;
+            equipment != null;
+
+        bool offHandLocked =
+            equippable &&
+            entry.item.equipmentSlot == EquipmentSlot.OffHand &&
+            equipment.IsOffHandLocked();
 
         bool usable =
-            equippable ||
-            entry.item.useEffect != ItemUseEffect.None;
+            !offHandLocked &&
+            (equippable ||
+             entry.item.useEffect != ItemUseEffect.None);
 
         bool droppable =
             entry.item.worldPrefab != null &&
@@ -1484,19 +1409,15 @@ public class InventoryUI : MonoBehaviour
 
         GUI.Label(
             new Rect(
-                area.x + pad,
-                area.y + 3,
-                Mathf.Max(1f, titleWidth),
-                top),
+                area.x + pad, area.y + 3,
+                Mathf.Max(1f, titleWidth), top),
             entry.item.itemName,
             detailTitleStyle);
 
         GUI.Label(
             new Rect(
-                area.x + pad,
-                area.y + top,
-                area.width - pad * 2,
-                infoHeight),
+                area.x + pad, area.y + top,
+                area.width - pad * 2, infoHeight),
             $"Quantity: {entry.quantity}   |   " +
             $"Base Value: {entry.item.baseValue}",
             detailTextStyle);
@@ -1507,7 +1428,9 @@ public class InventoryUI : MonoBehaviour
                 area.y + top + infoHeight,
                 area.width - pad * 2,
                 area.height - top - infoHeight - 4),
-            entry.item.description,
+            offHandLocked
+                ? "Off Hand locked by a two-handed weapon."
+                : entry.item.description,
             detailTextStyle);
 
         float buttonX = area.xMax - pad;
@@ -1517,18 +1440,14 @@ public class InventoryUI : MonoBehaviour
             buttonX -= buttonWidth;
 
             Rect dropButton = new Rect(
-                buttonX,
-                area.y + 3,
-                buttonWidth,
-                top - 2f);
+                buttonX, area.y + 3,
+                buttonWidth, top - 2f);
 
             string dropLabel =
                 gamepadMode ? "[X] DROP" : "DROP";
 
             if (DrawButton(
-                dropButton,
-                dropLabel,
-                mouseAllowed))
+                dropButton, dropLabel, mouseAllowed))
             {
                 DropSlot(player, index);
                 return;
@@ -1542,19 +1461,15 @@ public class InventoryUI : MonoBehaviour
             buttonX -= buttonWidth;
 
             Rect useButton = new Rect(
-                buttonX,
-                area.y + 3,
-                buttonWidth,
-                top - 2f);
+                buttonX, area.y + 3,
+                buttonWidth, top - 2f);
 
             string useLabel = equippable
                 ? (gamepadMode ? "[A] EQUIP" : "EQUIP")
                 : (gamepadMode ? "[A] USE" : "USE");
 
             if (DrawButton(
-                useButton,
-                useLabel,
-                mouseAllowed))
+                useButton, useLabel, mouseAllowed))
             {
                 UseSlot(player, index);
             }
@@ -1565,6 +1480,7 @@ public class InventoryUI : MonoBehaviour
         Rect area,
         EquipmentSlot slot,
         ItemData item,
+        bool locked,
         bool selected,
         bool compact)
     {
@@ -1580,21 +1496,21 @@ public class InventoryUI : MonoBehaviour
                 area.y + border,
                 Mathf.Max(1f, area.width - 2f * border),
                 Mathf.Max(1f, area.height - 2f * border)),
-            selected
-                ? selectedColor
-                : item != null
-                    ? filledSlotColor
-                    : emptySlotColor);
+            locked
+                ? emptySlotColor
+                : selected
+                    ? selectedColor
+                    : item != null
+                        ? filledSlotColor
+                        : emptySlotColor);
 
         float labelHeight =
             Mathf.Min(compact ? 14f : 21f, area.height);
 
         GUI.Label(
             new Rect(
-                area.x + 2f,
-                area.y,
-                area.width - 4f,
-                labelHeight),
+                area.x + 2f, area.y,
+                area.width - 4f, labelHeight),
             slot == EquipmentSlot.MainHand
                 ? "Main Hand"
                 : "Off Hand",
@@ -1610,18 +1526,22 @@ public class InventoryUI : MonoBehaviour
             iconArea.height <= 0)
             return;
 
-        if (item == null)
+        if (locked)
         {
-            GUI.Label(iconArea, "Empty", textStyle);
+            GUI.Label(
+                iconArea, "LOCKED", textStyle);
+        }
+        else if (item == null)
+        {
+            GUI.Label(
+                iconArea, "Empty", textStyle);
         }
         else if (!DrawIcon(iconArea, item.icon))
         {
             itemStyle.fontSize = compact ? 9 : 13;
 
             GUI.Label(
-                iconArea,
-                item.itemName,
-                itemStyle);
+                iconArea, item.itemName, itemStyle);
         }
     }
 
@@ -1637,10 +1557,8 @@ public class InventoryUI : MonoBehaviour
 
         DrawRectangle(
             new Rect(
-                area.x + 1,
-                area.y + 1,
-                area.width - 2,
-                area.height - 2),
+                area.x + 1, area.y + 1,
+                area.width - 2, area.height - 2),
             emptySlotColor);
 
         detailTitleStyle.fontSize = compact ? 12 : 17;
@@ -1657,6 +1575,31 @@ public class InventoryUI : MonoBehaviour
             slot == EquipmentSlot.MainHand
                 ? "Main Hand"
                 : "Off Hand";
+
+        // OFF HAND LOCKED
+        if (slot == EquipmentSlot.OffHand &&
+            equipment.IsOffHandLocked())
+        {
+            GUI.Label(
+                new Rect(
+                    area.x + pad,
+                    area.y + 3,
+                    area.width - pad * 2,
+                    top),
+                "Off Hand — Locked",
+                detailTitleStyle);
+
+            GUI.Label(
+                new Rect(
+                    area.x + pad,
+                    area.y + top,
+                    area.width - pad * 2,
+                    Mathf.Max(1f, area.height - top - 4f)),
+                "Two-handed weapon equipped.",
+                detailTextStyle);
+
+            return;
+        }
 
         if (item == null)
         {
@@ -1699,7 +1642,9 @@ public class InventoryUI : MonoBehaviour
                 area.y + top,
                 area.width - pad * 2,
                 top),
-            slotName + " | Equipped",
+            slotName + (item.twoHanded
+                ? " | Two-handed"
+                : " | Equipped"),
             detailTextStyle);
 
         GUI.Label(
@@ -1794,13 +1739,10 @@ public class InventoryUI : MonoBehaviour
         Rect destination = new Rect(
             area.x + (area.width - width) / 2f,
             area.y + (area.height - height) / 2f,
-            width,
-            height);
+            width, height);
 
         GUI.DrawTextureWithTexCoords(
-            destination,
-            texture,
-            uv);
+            destination, texture, uv);
 
         return true;
     }
